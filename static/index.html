@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unified Feed — X &amp; Threads</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">◎</span>
+          <div>
+            <div class="title-row">
+              <h1>Feed</h1>
+              <span id="live-pill" class="live-pill" title="Live event stream">
+                <span class="live-dot"></span><span id="live-label">Connecting</span>
+              </span>
+            </div>
+            <p id="status-line" class="status-line">Loading…</p>
+          </div>
+        </div>
+        <div class="actions">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search posts…  (/)"
+            aria-label="Search posts"
+          />
+          <button id="refresh-btn" class="btn-primary" type="button" title="Refresh (r)">
+            Refresh
+          </button>
+        </div>
+      </div>
+      <div class="tabs-row">
+        <div class="segmented" role="tablist" aria-label="Source filter">
+          <button class="tab active" data-source="all" type="button">
+            All <span class="badge" id="count-all">0</span>
+          </button>
+          <button class="tab" data-source="x" type="button">
+            X <span class="badge" id="count-x">0</span>
+          </button>
+          <button class="tab" data-source="threads" type="button">
+            Threads <span class="badge" id="count-threads">0</span>
+          </button>
+        </div>
+        <div class="segmented feed-filter" role="tablist" aria-label="Feed filter">
+          <button class="tab active" data-feed="all" type="button">Any feed</button>
+          <button class="tab" data-feed="for_you" type="button">For you</button>
+          <button class="tab" data-feed="following" type="button">Following</button>
+        </div>
+      </div>
+    </header>
+
+    <button id="new-posts-pill" class="new-posts-pill hidden" type="button"></button>
+
+    <main class="layout">
+      <section class="feed-col" aria-live="polite">
+        <div id="alert-banner" class="alert hidden"></div>
+        <div id="feed-list" class="feed-list"></div>
+        <div id="sentinel" class="sentinel">
+          <span id="sentinel-text"></span>
+          <button id="load-older-btn" class="btn-ghost hidden" type="button">
+            Scroll older Threads posts
+          </button>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="panel">
+          <h2>Sources</h2>
+          <div id="sources-panel" class="sources-panel"></div>
+          <label class="toggle-row">
+            <input id="auto-older-toggle" type="checkbox" checked />
+            <span>Auto-scroll older Threads at bottom</span>
+          </label>
+        </div>
+        <div class="panel hidden" id="news-panel">
+          <h2>X · Today’s News</h2>
+          <ul id="news-list" class="news-list"></ul>
+        </div>
+        <div class="panel shortcuts-panel">
+          <h2>Shortcuts</h2>
+          <div class="shortcut-row"><kbd>j</kbd> / <kbd>k</kbd> <span>Next / previous post</span></div>
+          <div class="shortcut-row"><kbd>r</kbd> <span>Refresh live</span></div>
+          <div class="shortcut-row"><kbd>/</kbd> <span>Search (FTS5)</span></div>
+          <div class="shortcut-row"><kbd>Esc</kbd> <span>Clear focus / search</span></div>
+        </div>
+      </aside>
+    </main>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
