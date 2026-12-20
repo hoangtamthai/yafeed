@@ -16,20 +16,19 @@ Copy [.env.example](.env.example) to `.env`, then run with the provided [docker-
 
 ```sh
 cp .env.example .env
-docker compose up -d --build
+docker compose up -d
 ```
 
 Or with `docker run`:
 
 ```sh
-docker build -t yafeed .
 docker run -d \
   --name yafeed \
   -p 8787:8787 \
   --env-file .env \
   --volume ./data:/app/data \
   --restart unless-stopped \
-  yafeed
+  tamthai/yafeed:latest
 ```
 
 All values in [.env.example](.env.example) are optional, with the default value written after `|` (e.g. `PORT` defaults to `8787`).

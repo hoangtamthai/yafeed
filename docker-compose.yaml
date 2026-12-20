@@ -1,6 +1,6 @@
 services:
   yafeed:
-    build: .
+    image: tamthai/yafeed:latest
     container_name: yafeed
     ports:
       - "${PORT:-8787}:${PORT:-8787}"
