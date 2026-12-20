@@ -1,0 +1,25 @@
+{
+  "name": "yafeed",
+  "short_name": "yafeed",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#393939",
+  "theme_color": "#393939",
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

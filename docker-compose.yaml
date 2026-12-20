@@ -1,0 +1,12 @@
+services:
+  yafeed:
+    build: .
+    container_name: yafeed
+    ports:
+      - "${PORT:-8787}:${PORT:-8787}"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

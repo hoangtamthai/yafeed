@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="yafeed">
+  <rect x="0" y="0" width="512" height="512" fill="#393939" />
+
+  <!-- Top-left cream L-bracket -->
+  <path d="M 66 66 H 190 V 96 H 96 V 190 H 66 Z" fill="#fff1e3" />
+
+  <!-- Bottom-right cream L-bracket -->
+  <path d="M 446 446 H 322 V 416 H 416 V 322 H 446 Z" fill="#fff1e3" />
+
+  <!-- Main 3/4 circle arc centered at (256, 256), r=106, from +14 deg clockwise to -104 deg -->
+  <path
+    d="M 358.85 281.64 A 106 106 0 1 1 230.36 153.15"
+    fill="none"
+    stroke="#fff1e3"
+    stroke-width="36"
+    stroke-linecap="round"
+  />
+
+  <!-- Detached arc segment on the same circle (r=106), from -70 deg clockwise to -20 deg -->
+  <path
+    d="M 292.25 156.39 A 106 106 0 0 1 355.61 219.75"
+    fill="none"
+    stroke="#e67c99"
+    stroke-width="36"
+    stroke-linecap="round"
+  />
+
+  <!-- Center live dot -->
+  <circle cx="256" cy="256" r="28" fill="#e67c99" />
+</svg>

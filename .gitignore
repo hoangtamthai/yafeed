@@ -1,7 +1,11 @@
 data/
+node_modules/
 *.db
 *.db-shm
 *.db-wal
+.env
+.env.*
+!.env.example
 latest.json
 __pycache__/
 *.pyc

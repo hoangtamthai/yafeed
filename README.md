@@ -1,33 +1,62 @@
-# Social Feed
+<p align="center">
+  <img alt="yafeed logo" width=192 height=192 src="https://raw.githubusercontent.com/hoangtamthai/yafeed/refs/heads/main/static/icon-512.png"></img>
+</p>
 
-Local unified timeline reader for **X** and **Threads**, backed by Executor Browse (`sq`) with zero external Python dependencies.
+# yafeed
 
-## Features
-- **SQLite (WAL mode)** store at `data/feed.db` with **FTS5 search** and cursor pagination (`before=<sort_key>|<id>`).
-- **Warm headless Threads tab** with structured `sq eval` extraction (avatars, photos, ISO timestamps, permalinks, `for_you`/`following` columns) and `POST /api/more` scrolling for genuinely older posts.
-- **Cached X extension tab** (skips `sq status`/`sq tabs` until stale) with parallel refreshing (`ThreadPoolExecutor`).
-- **Live updates over SSE** (`GET /api/events`) with a floating `↑ N new posts` pill and in-place engagement count updates.
-- **Mobile-friendly layout**: sticky header on desktop, non-sticky (scrolling) header on mobile (`<= 860px`).
-- **Keyboard shortcuts**: `j`/`k` navigate, `r` refresh, `/` search, `Esc` clear.
+Yet Another Feed.
 
-## Run
+A local unified live timeline reader for **X** and **Threads**, powered by **Bun**, **TypeScript**, and **SQLite** (zero runtime dependencies).
 
-```sh
-# Loopback only (default)
-python3 server.py --port 8787
+# Self-host / Development
 
-# All interfaces (LAN / Tailscale)
-python3 server.py --host 0.0.0.0 --port 8787
+## Self-host
 
-# Optional flags
-python3 server.py --host 0.0.0.0 --port 8787 --x-interval 20 --threads-interval 60 --no-open-extension
-```
-
-## CLI fetcher
+Copy [.env.example](.env.example) to `.env`, then run with the provided [docker-compose.yaml](docker-compose.yaml):
 
 ```sh
-python3 fetch_timelines.py
-python3 fetch_timelines.py --format markdown --out timelines.md
+cp .env.example .env
+docker compose up -d --build
 ```
 
-Note: The web server has no authentication. Avoid exposing `0.0.0.0` on untrusted networks; bind to loopback or your Tailscale IP when appropriate.
+Or with `docker run`:
+
+```sh
+docker build -t yafeed .
+docker run -d \
+  --name yafeed \
+  -p 8787:8787 \
+  --env-file .env \
+  --volume ./data:/app/data \
+  --restart unless-stopped \
+  yafeed
+```
+
+All values in [.env.example](.env.example) are optional, with the default value written after `|` (e.g. `PORT` defaults to `8787`).
+
+> Note: live fetching requires Ardia or `sq` to be reachable from the server. The web server has no authentication — avoid exposing it on untrusted networks.
+
+## Development
+
+No dependencies to install.
+
+Start the development server (with watch reload):
+
+```sh
+bun run dev
+```
+
+Run the server:
+
+```sh
+bun run start
+```
+
+Fetch timelines once from the CLI:
+
+```sh
+bun run fetch
+bun run src/cli.ts --source x --format markdown
+```
+
+To add a new source, see [src/sources/README.md](src/sources/README.md).
