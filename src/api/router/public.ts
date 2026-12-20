@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
-import { acceptsGzip, jsonResponse } from "./responses.ts";
+import { acceptsGzip, jsonResponse } from "../responses.ts";
 
 const MIME_MAP: Record<string, string> = {
   ".html": "text/html; charset=utf-8",

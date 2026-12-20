@@ -6,10 +6,10 @@
 //
 // The store never talks to browsers directly; it only calls these methods,
 // serializes them per source with a lock, and persists what comes back.
-// See src/sources/README.md for a walkthrough of adding a new source.
+// See src/source/README.md for a walkthrough of adding a new source.
 
-import type { SqOptions } from "../browser/sq.ts";
-import type { FetchResult, LikeResult } from "../core/types.ts";
+import type { FetchResult, LikeResult } from "../lib/types.ts";
+import type { SqOptions } from "../utils/browser/sq.ts";
 
 /** Configuration handed to a source when it is created (from CLI flags). */
 export interface SourceContext {
@@ -50,7 +50,7 @@ export interface FeedSource {
   close(): Promise<void>;
 }
 
-/** Static description of a source + how to create it. Registered in src/sources/index.ts. */
+/** Static description of a source + how to create it. Registered in src/source/index.ts. */
 export interface SourceDefinition {
   /** Stable id stored with every post ("x", "threads"). Also the CLI flag prefix (`--x-target`). */
   readonly name: string;

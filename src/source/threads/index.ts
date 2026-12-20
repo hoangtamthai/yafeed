@@ -4,9 +4,9 @@
 //   1. headless   – warm tab in sq's headless browser (rich DOM extraction, likes, scroll)
 //   2. extension  – snapshot of a Threads tab in the user's browser via sq (text parsing)
 
-import { snapshotFirstAvailable, SqClient, type SqTarget } from "../../browser/sq.ts";
-import type { FetchResult, LikeResult } from "../../core/types.ts";
-import { errorMessage } from "../../lib/util.ts";
+import type { FetchResult, LikeResult } from "../../lib/types.ts";
+import { snapshotFirstAvailable, SqClient, type SqTarget } from "../../utils/browser/sq.ts";
+import { errorMessage } from "../../utils/format.ts";
 import type { FeedSource, SourceContext, SourceDefinition } from "../types.ts";
 import { threadsSnapshotToResult } from "./snapshot.ts";
 import { isThreadsHomeUrl, THREADS_HOME_URL } from "./urls.ts";

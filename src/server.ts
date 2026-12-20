@@ -2,18 +2,19 @@
 // yafeed server entry point: parse flags, create sources, start HTTP + pollers.
 
 import { join, resolve } from "node:path";
-import { resolveArdiaBin } from "./browser/ardia.ts";
-import { EventBroker } from "./core/broker.ts";
-import { TimelineStore } from "./core/store.ts";
-import { createHandler } from "./http/routes.ts";
-import { StaticFiles } from "./http/static.ts";
+import { createHandler } from "./api/router/api.ts";
+import { StaticFiles } from "./api/router/public.ts";
+import { EventBroker } from "./service/timeline/event-broker.ts";
+import { TimelineStore } from "./service/timeline/timeline-service.ts";
 import {
   defaultSourceFlags,
   parseSourceFlag,
   SOURCES,
   sourceFlagsHelp,
   type SourceFlagValues,
-} from "./sources/index.ts";
+} from "./source/index.ts";
+import { resolveArdiaBin } from "./utils/browser/ardia.ts";
+import { ENV, readSourceEnv } from "./utils/env.ts";
 
 const ROOT_DIR = resolve(import.meta.dir, "..");
 
@@ -29,49 +30,32 @@ interface ServerArgs extends SourceFlagValues {
   noAutoRefresh: boolean;
 }
 
-function envStr(key: string): string | undefined {
-  const v = process.env[key]?.trim();
-  return v ? v : undefined;
-}
-
-function envNum(key: string): number | undefined {
-  const v = envStr(key);
-  if (v === undefined) return undefined;
-  const n = Number(v);
-  if (!Number.isFinite(n)) throw new Error(`Invalid numeric env ${key}: ${v}`);
-  return n;
-}
-
-function envBool(key: string): boolean {
-  const v = envStr(key)?.toLowerCase();
-  return v === "1" || v === "true" || v === "yes" || v === "on";
-}
-
 function parseArgs(argv: string[]): ServerArgs {
   const defaults = defaultSourceFlags();
   for (const s of SOURCES) {
-    const prefix = s.name.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-    const target = envStr(`${prefix}_TARGET`);
-    if (target !== undefined) {
-      if (!s.targets.includes(target)) {
-        throw new Error(`Invalid env ${prefix}_TARGET: ${target} (expected ${s.targets.join(" | ")})`);
-      }
-      defaults.targets[s.name] = target;
+    if (s.name === "x") {
+      defaults.targets[s.name] = ENV.X_TARGET;
+      defaults.intervals[s.name] = ENV.X_INTERVAL;
+    } else if (s.name === "threads") {
+      defaults.targets[s.name] = ENV.THREADS_TARGET;
+      defaults.intervals[s.name] = ENV.THREADS_INTERVAL;
+    } else {
+      const env = readSourceEnv(s.name, s.targets, s.pollIntervalSec);
+      defaults.targets[s.name] = env.target;
+      defaults.intervals[s.name] = env.interval;
     }
-    const interval = envNum(`${prefix}_INTERVAL`);
-    if (interval !== undefined) defaults.intervals[s.name] = interval;
   }
 
   const args: ServerArgs = {
-    host: envStr("HOST") ?? "127.0.0.1",
-    port: envNum("PORT") ?? 8787,
-    dbPath: envStr("DB_PATH") ? resolve(envStr("DB_PATH")!) : join(ROOT_DIR, "data", "feed.db"),
-    sqBin: envStr("SQ_BIN") ?? "sq",
-    sqPort: envNum("SQ_PORT") ?? null,
-    ardiaBin: envStr("ARDIA_BIN") ?? null,
-    identity: envStr("SQ_IDENTITY") ?? null,
-    noOpenExtension: envBool("NO_OPEN_EXTENSION"),
-    noAutoRefresh: envBool("NO_AUTO_REFRESH"),
+    host: ENV.HOST,
+    port: ENV.PORT,
+    dbPath: ENV.DB_PATH ? resolve(ENV.DB_PATH) : join(ROOT_DIR, "data", "feed.db"),
+    sqBin: ENV.SQ_BIN,
+    sqPort: ENV.SQ_PORT,
+    ardiaBin: ENV.ARDIA_BIN,
+    identity: ENV.SQ_IDENTITY,
+    noOpenExtension: ENV.NO_OPEN_EXTENSION,
+    noAutoRefresh: ENV.NO_AUTO_REFRESH,
     ...defaults,
   };
 

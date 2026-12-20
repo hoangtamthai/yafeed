@@ -1,7 +1,7 @@
 // Thin wrapper around the Ardia browser CLI (`ardia browse --session <s> --json ...`).
 //
 // Site-agnostic: tab bookkeeping and script execution. What a script does on
-// the page lives with each source (src/sources/<name>/page-scripts.ts).
+// the page lives with each source (src/source/<name>/page-scripts.ts).
 
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";

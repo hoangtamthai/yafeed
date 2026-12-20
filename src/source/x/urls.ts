@@ -1,6 +1,6 @@
 // X URL helpers and constants.
 
-import { cleanUrl } from "../../lib/util.ts";
+import { cleanUrl } from "../../utils/format.ts";
 
 export const X_HOME_URL = "https://x.com/home";
 export const X_POST_URL_RE = /^https:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})\/status\/(\d+)$/;

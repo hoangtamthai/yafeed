@@ -1,9 +1,9 @@
 // Thin wrapper around the `sq` CLI (headless browser + browser extension bridge).
 //
 // Site-agnostic: it opens/reuses tabs, snapshots and evaluates JS. Parsing
-// the snapshot is the job of each source (src/sources/<name>/snapshot.ts).
+// the snapshot is the job of each source (src/source/<name>/snapshot.ts).
 
-import { errorMessage } from "../lib/util.ts";
+import { errorMessage } from "../format.ts";
 import { runCommand } from "./exec.ts";
 
 /** Where `sq` should run: its own headless browser or the user's browser via the extension. */

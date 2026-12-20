@@ -1,6 +1,6 @@
 // Threads URL helpers and constants.
 
-import { cleanUrl } from "../../lib/util.ts";
+import { cleanUrl } from "../../utils/format.ts";
 
 export const THREADS_HOME_URL = "https://www.threads.com/";
 export const THREADS_POST_URL_RE = /^https:\/\/www\.threads\.com\/@[A-Za-z0-9._]+\/post\/([A-Za-z0-9_-]+)$/;

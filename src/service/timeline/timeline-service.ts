@@ -1,16 +1,12 @@
 // TimelineStore: the orchestration layer between sources, the database and
 // live clients. It is source-agnostic — everything site-specific lives in
-// src/sources/<name>/.
+// src/source/<name>/.
 //
 // Per source it guarantees that only one operation (refresh, scroll, like)
 // runs at a time, persists results, and broadcasts changes over SSE.
 
-import type { FeedSource } from "../sources/types.ts";
-import { AsyncLock } from "../lib/lock.ts";
-import { errorMessage, nowIso } from "../lib/util.ts";
-import { EventBroker } from "./broker.ts";
-import { FeedDB } from "./db.ts";
-import { toStoredPost } from "./post.ts";
+import { FeedDB } from "../../db/db.ts";
+import { toStoredPost } from "../../db/post.ts";
 import type {
   FeedQuery,
   FeedQueryResult,
@@ -22,7 +18,11 @@ import type {
   SourceName,
   StoredPostInput,
   ToggleLikeResult,
-} from "./types.ts";
+} from "../../lib/types.ts";
+import type { FeedSource } from "../../source/types.ts";
+import { errorMessage, nowIso } from "../../utils/format.ts";
+import { AsyncLock } from "../../utils/lock.ts";
+import { EventBroker } from "./event-broker.ts";
 
 export interface StoreOptions {
   dbPath: string;

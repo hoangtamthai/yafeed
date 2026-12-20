@@ -58,4 +58,4 @@ bun run fetch
 bun run src/cli.ts --source x --format markdown
 ```
 
-To add a new source, see [src/sources/README.md](src/sources/README.md).
+To add a new source, see [src/source/README.md](src/source/README.md).

@@ -2,9 +2,9 @@
 // into posts when structured in-page extraction is not possible
 // (e.g. reading a tab in the user's own browser through the extension).
 
-import type { SnapshotElement, TabSnapshot } from "../../browser/sq.ts";
-import type { FetchResult, RawPost } from "../../core/types.ts";
-import { nonEmptyLines } from "../../lib/util.ts";
+import type { FetchResult, RawPost } from "../../lib/types.ts";
+import type { SnapshotElement, TabSnapshot } from "../../utils/browser/sq.ts";
+import { nonEmptyLines } from "../../utils/format.ts";
 import { snowflakeToIso, X_HOME_URL } from "./urls.ts";
 
 const X_COUNT_RE = /^\d+(?:\.\d+)?[KMB]?$/;

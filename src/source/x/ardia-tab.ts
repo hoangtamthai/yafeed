@@ -1,10 +1,10 @@
 // The warm X tab: one background tab in a dedicated Ardia session
 // ("yafeed-x"), reused across polls so X never needs a cold page load.
 
-import { ArdiaSession } from "../../browser/ardia.ts";
-import type { FetchResult, LikeResult, RawPost } from "../../core/types.ts";
-import { AsyncLock } from "../../lib/lock.ts";
-import { errorMessage, formatCompactCount } from "../../lib/util.ts";
+import type { FetchResult, LikeResult, RawPost } from "../../lib/types.ts";
+import { ArdiaSession } from "../../utils/browser/ardia.ts";
+import { errorMessage, formatCompactCount } from "../../utils/format.ts";
+import { AsyncLock } from "../../utils/lock.ts";
 import { buildFetchScript, buildLikeScript, buildScrollScript } from "./page-scripts.ts";
 import { isXHomeUrl, parseXPostId, X_HOME_URL } from "./urls.ts";
 

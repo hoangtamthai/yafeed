@@ -1,4 +1,4 @@
-// Source registry. To add a site, create src/sources/<name>/index.ts exporting a
+// Source registry. To add a site, create src/source/<name>/index.ts exporting a
 // SourceDefinition and append it to SOURCES below — the store, HTTP API,
 // pollers, CLI flags (`--<name>-target`, `--<name>-interval`) and markdown
 // output all pick it up automatically. See ./README.md.

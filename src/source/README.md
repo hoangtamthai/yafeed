@@ -1,15 +1,15 @@
 # Sources
 
-Each site (X, Threads, …) lives in its own folder under `src/sources/<name>/` and implements the contract in [types.ts](./types.ts).
+Each site (X, Threads, …) lives in its own folder under `src/source/<name>/` and implements the contract in [types.ts](./types.ts).
 
 ## Layout
 
 | File | Responsibility |
 | --- | --- |
-| `src/sources/types.ts` | `SourceDefinition`, `FeedSource`, and `SourceContext` interfaces |
-| `src/sources/index.ts` | `SOURCES` registry and automatic CLI flag helpers (`--<name>-target`, `--<name>-interval`) |
-| `src/sources/x/` | X (`x.com`): Ardia warm tab (primary) + `sq` snapshot fallback |
-| `src/sources/threads/` | Threads (`threads.com`): `sq` headless warm tab (primary) + `sq` extension snapshot fallback |
+| `src/source/types.ts` | `SourceDefinition`, `FeedSource`, and `SourceContext` interfaces |
+| `src/source/index.ts` | `SOURCES` registry and automatic CLI flag helpers (`--<name>-target`, `--<name>-interval`) |
+| `src/source/x/` | X (`x.com`): Ardia warm tab (primary) + `sq` snapshot fallback |
+| `src/source/threads/` | Threads (`threads.com`): `sq` headless warm tab (primary) + `sq` extension snapshot fallback |
 
 Inside a source folder, the convention is:
 
@@ -23,22 +23,22 @@ Inside a source folder, the convention is:
 
 Once a `SourceDefinition` is added to `SOURCES` in [index.ts](./index.ts):
 
-- `TimelineStore` (`src/core/store.ts`) manages its per-source concurrency lock, recent-like guard, persistence, SSE broadcasts, and polling schedule.
-- `FeedDB` (`src/core/db.ts`) stores posts, metadata, and counts for any `source` string — no schema change needed.
-- `src/http/routes.ts` accepts the new source in `/api/feed?source=<name>`, `/api/refresh`, `/api/more`, `/api/like`, and `/api/status`.
-- `src/server.ts` registers `--<name>-target` and `--<name>-interval` flags and starts its poller.
+- `TimelineStore` (`src/service/timeline/timeline-service.ts`) manages its per-source concurrency lock, recent-like guard, persistence, SSE broadcasts, and polling schedule.
+- `FeedDB` (`src/db/db.ts`) stores posts, metadata, and counts for any `source` string — no schema change needed.
+- `src/api/router/api.ts` accepts the new source in `/api/feed?source=<name>`, `/api/refresh`, `/api/more`, `/api/like`, and `/api/status`.
+- `src/server.ts` registers `--<name>-target` and `--<name>-interval` flags, reads env defaults via `src/utils/env.ts`, and starts its poller.
 - `src/cli.ts` accepts `--source <name>` and `--<name>-target`, and renders its output in both JSON and Markdown.
 
 > Note: the web UI (`static/app.js`) still has hardcoded X/Threads tabs and icons; backend plumbing is fully source-agnostic.
 
 ## Adding a new source
 
-1. Create `src/sources/<name>/urls.ts` with the home URL and matcher.
-2. Create `src/sources/<name>/index.ts` exporting a `SourceDefinition`:
+1. Create `src/source/<name>/urls.ts` with the home URL and matcher.
+2. Create `src/source/<name>/index.ts` exporting a `SourceDefinition`:
 
    ```ts
-   import { snapshotFirstAvailable, SqClient } from "../../browser/sq.ts";
-   import type { FetchResult } from "../../core/types.ts";
+   import type { FetchResult } from "../../lib/types.ts";
+   import { snapshotFirstAvailable, SqClient } from "../../utils/browser/sq.ts";
    import type { FeedSource, SourceContext, SourceDefinition } from "../types.ts";
 
    class ExampleSource implements FeedSource {
@@ -50,7 +50,7 @@ Once a `SourceDefinition` is added to `SOURCES` in [index.ts](./index.ts):
      }
 
      async fetchLatest(_opts: { reload: boolean }): Promise<FetchResult> {
-       // Return { ok: true, posts: [...] } using src/browser/sq.ts, ArdiaSession, or fetch().
+       // Return { ok: true, posts: [...] } using src/utils/browser/sq.ts, ArdiaSession, or fetch().
        return { ok: true, target: "fetch", posts: [] };
      }
 
@@ -70,5 +70,5 @@ Once a `SourceDefinition` is added to `SOURCES` in [index.ts](./index.ts):
    };
    ```
 
-3. Import and append `exampleSource` to `SOURCES` in `src/sources/index.ts`.
+3. Import and append `exampleSource` to `SOURCES` in `src/source/index.ts`.
 4. Run `bun run src/cli.ts --source example --format markdown` to test it in isolation.

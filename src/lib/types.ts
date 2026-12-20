@@ -4,7 +4,7 @@
 //
 //   source (browser tab) --RawPost--> store --StoredPostInput--> db --PostRecord--> API / SSE
 
-/** Registered source id, e.g. "x" or "threads" (see src/sources/index.ts). */
+/** Registered source id, e.g. "x" or "threads" (see src/source/index.ts). */
 export type SourceName = string;
 export type FeedName = "for_you" | "following";
 

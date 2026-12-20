@@ -1,6 +1,6 @@
 // Post identity, normalization and pagination cursors.
 
-import type { RawPost, SourceName, StoredPostInput } from "./types.ts";
+import type { RawPost, SourceName, StoredPostInput } from "../lib/types.ts";
 
 /** Stable id: `<source>:<permalink>`, or a content hash when the page gave no permalink. */
 export function makePostId(source: SourceName, post: RawPost): string {

@@ -8,10 +8,10 @@
 //   POST /api/like       { id: string, liked?: boolean }
 //   GET  /*              static files from ./static
 
-import type { EventBroker } from "../core/broker.ts";
-import type { TimelineStore } from "../core/store.ts";
-import { jsonResponse, readJsonBody } from "./responses.ts";
-import type { StaticFiles } from "./static.ts";
+import type { EventBroker } from "../../service/timeline/event-broker.ts";
+import type { TimelineStore } from "../../service/timeline/timeline-service.ts";
+import { jsonResponse, readJsonBody } from "../responses.ts";
+import type { StaticFiles } from "./public.ts";
 
 function isTruthyParam(v: string | null): boolean {
   const s = (v ?? "").toLowerCase();

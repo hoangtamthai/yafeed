@@ -3,10 +3,8 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { resolveArdiaBin } from "./browser/ardia.ts";
-import type { FetchResult } from "./core/types.ts";
-import { errorMessage } from "./lib/util.ts";
-import { renderMarkdown } from "./render/markdown.ts";
+import { renderMarkdown } from "./lib/markdown.ts";
+import type { FetchResult } from "./lib/types.ts";
 import {
   defaultSourceFlags,
   parseSourceFlag,
@@ -14,7 +12,10 @@ import {
   SOURCE_NAMES,
   sourceFlagsHelp,
   type SourceFlagValues,
-} from "./sources/index.ts";
+} from "./source/index.ts";
+import { resolveArdiaBin } from "./utils/browser/ardia.ts";
+import { ENV } from "./utils/env.ts";
+import { errorMessage } from "./utils/format.ts";
 
 interface CliOptions extends SourceFlagValues {
   source: string;
@@ -38,10 +39,10 @@ function parseCliArgs(argv: string[]): CliOptions {
     format: "json",
     includeRaw: false,
     out: null,
-    sqBin: "sq",
-    ardiaBin: null,
-    identity: null,
-    port: null,
+    sqBin: ENV.SQ_BIN,
+    ardiaBin: ENV.ARDIA_BIN,
+    identity: ENV.SQ_IDENTITY,
+    port: ENV.SQ_PORT,
     timeoutSec: 45,
     ...defaultSourceFlags(),
   };

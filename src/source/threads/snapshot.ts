@@ -1,9 +1,9 @@
 // Fallback parser for Threads: turns an `sq snapshot` (visible text + link
 // list) into posts, split into the "For you" and "Following" columns.
 
-import type { SnapshotElement, TabSnapshot } from "../../browser/sq.ts";
-import type { FeedName, FetchResult, RawPost } from "../../core/types.ts";
-import { nonEmptyLines } from "../../lib/util.ts";
+import type { FeedName, FetchResult, RawPost } from "../../lib/types.ts";
+import type { SnapshotElement, TabSnapshot } from "../../utils/browser/sq.ts";
+import { nonEmptyLines } from "../../utils/format.ts";
 import { THREADS_HOME_URL } from "./urls.ts";
 
 const COUNT_RE = /^\d+(?:\.\d+)?[KMB]?$/;

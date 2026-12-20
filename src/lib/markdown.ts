@@ -1,6 +1,6 @@
 // Markdown rendering of one-shot fetch results (CLI `--format markdown`).
 
-import type { FetchResult, RawPost } from "../core/types.ts";
+import type { FetchResult, RawPost } from "./types.ts";
 
 export interface RenderSection {
   label: string;

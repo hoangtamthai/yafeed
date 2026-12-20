@@ -1511,3 +1511,25 @@ kbd {
     padding: 0 14px 20px;
   }
 }
+
+@media (min-width: 1280px) {
+  .layout {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 650px) minmax(0, 1fr);
+  }
+  .feed-col {
+    grid-column: 2;
+  }
+  .sidebar {
+    grid-column: 3;
+    width: 100%;
+    max-width: 295px;
+    justify-self: start;
+  }
+}
+
+@media (min-width: 1380px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 700px) minmax(0, 1fr);
+  }
+}

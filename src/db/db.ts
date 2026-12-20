@@ -14,7 +14,7 @@ import type {
   SourceMeta,
   SourceName,
   StoredPostInput,
-} from "./types.ts";
+} from "../lib/types.ts";
 
 /** Meta keys starting with "_" are internal; everything else is a per-source SourceMeta. */
 const LAST_FETCHED_KEY = "_last_fetched_at";

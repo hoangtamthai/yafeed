@@ -1,9 +1,9 @@
 // The warm Threads tab: one tab in sq's headless browser, reused across polls.
 
-import { isErrorPage, SqClient, SqError } from "../../browser/sq.ts";
-import type { FetchResult, LikeResult, RawPost } from "../../core/types.ts";
-import { AsyncLock } from "../../lib/lock.ts";
-import { errorMessage, formatCompactCount } from "../../lib/util.ts";
+import type { FetchResult, LikeResult, RawPost } from "../../lib/types.ts";
+import { isErrorPage, SqClient, SqError } from "../../utils/browser/sq.ts";
+import { errorMessage, formatCompactCount } from "../../utils/format.ts";
+import { AsyncLock } from "../../utils/lock.ts";
 import { buildLikeScript, THREADS_EXTRACT_JS, THREADS_SCROLL_JS } from "./page-scripts.ts";
 import { threadsSnapshotToResult } from "./snapshot.ts";
 import { isThreadsHomeUrl, parseThreadsMediaId, THREADS_HOME_URL } from "./urls.ts";

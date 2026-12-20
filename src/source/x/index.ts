@@ -5,15 +5,15 @@
 //   2. extension  – snapshot of an X tab in the user's browser via sq (text parsing)
 //   3. headless   – sq's headless browser (text parsing), when explicitly selected
 
-import { ArdiaSession } from "../../browser/ardia.ts";
+import type { FetchResult, LikeResult } from "../../lib/types.ts";
+import { ArdiaSession } from "../../utils/browser/ardia.ts";
 import {
   isErrorPage,
   snapshotFirstAvailable,
   SqClient,
   type SqTarget,
-} from "../../browser/sq.ts";
-import type { FetchResult, LikeResult } from "../../core/types.ts";
-import { errorMessage } from "../../lib/util.ts";
+} from "../../utils/browser/sq.ts";
+import { errorMessage } from "../../utils/format.ts";
 import type { FeedSource, SourceContext, SourceDefinition } from "../types.ts";
 import { extractValueToResult, WarmArdiaXTab } from "./ardia-tab.ts";
 import { buildOneShotScript } from "./page-scripts.ts";
