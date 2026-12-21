@@ -48,6 +48,9 @@
     countX: document.getElementById("count-x"),
     countThreads: document.getElementById("count-threads"),
     newPostsPill: document.getElementById("new-posts-pill"),
+    pullIndicator: document.getElementById("pull-indicator"),
+    pullIcon: document.getElementById("pull-icon"),
+    pullLabel: document.getElementById("pull-label"),
     alertBanner: document.getElementById("alert-banner"),
     feedList: document.getElementById("feed-list"),
     sentinel: document.getElementById("sentinel"),
@@ -281,9 +284,12 @@
     }
 
     state.refreshing = Boolean(status.refreshing);
-    if (wasRefreshing && !state.refreshing && state.reloadAfterRefresh) {
-      state.reloadAfterRefresh = false;
-      void loadPage({ reset: true });
+    if (wasRefreshing && !state.refreshing) {
+      finishPullRefresh();
+      if (state.reloadAfterRefresh) {
+        state.reloadAfterRefresh = false;
+        void loadPage({ reset: true });
+      }
     }
     els.refreshBtn.disabled = state.refreshing;
     els.refreshBtn.classList.toggle("spinning", state.refreshing);
@@ -679,25 +685,24 @@
     const targetUrl = sitePostUrl(post);
 
     if (stats && typeof stats === "object") {
+      const cleanCount = (v) =>
+        v === "0" || v === 0 || v === undefined || v === null || v === "" ? "" : String(v);
       if (isX) {
-        const cleanX = (v) => (v === "0" || v === 0 || v === undefined || v === null ? "" : v);
-        wrap.appendChild(makeActionItem("reply", iconReply(), cleanX(stats.replies), `Reply on ${labelPrefix}`, targetUrl));
-        wrap.appendChild(makeActionItem("repost", iconRepost(), cleanX(stats.reposts), `Repost on ${labelPrefix}`, targetUrl));
-        wrap.appendChild(makeLikeButton(post, cleanX(stats.likes)));
-        if (Array.isArray(stats.raw) && stats.raw.length) {
-          wrap.appendChild(el("span", "stats-raw", stats.raw.join(" · ")));
-        }
+        const likesVal =
+          stats.likes !== undefined ? stats.likes : Array.isArray(stats.raw) && stats.raw.length === 1 ? stats.raw[0] : "";
+        wrap.appendChild(makeActionItem("reply", iconReply(), cleanCount(stats.replies), `Reply on ${labelPrefix}`, targetUrl));
+        wrap.appendChild(makeActionItem("repost", iconRepost(), cleanCount(stats.reposts), `Repost on ${labelPrefix}`, targetUrl));
+        wrap.appendChild(makeLikeButton(post, cleanCount(likesVal)));
       } else {
-        wrap.appendChild(makeLikeButton(post, stats.likes !== undefined ? stats.likes : ""));
-        if (stats.replies !== undefined) {
-          wrap.appendChild(makeActionItem("reply", iconThreadComment(), stats.replies, `Reply on ${labelPrefix}`, targetUrl));
-        }
-        if (stats.reposts !== undefined) {
-          wrap.appendChild(makeActionItem("repost", iconThreadRepost(), stats.reposts, `Repost on ${labelPrefix}`, targetUrl));
-        }
-        if (Array.isArray(stats.counts) && stats.counts.length) {
-          wrap.appendChild(el("span", "stats-raw", stats.counts.join(" · ")));
-        }
+        const legacy = Array.isArray(stats.counts) ? stats.counts : [];
+        const hasStructured =
+          stats.likes !== undefined || stats.replies !== undefined || stats.reposts !== undefined;
+        const likesVal = hasStructured ? stats.likes : legacy[0];
+        const repliesVal = hasStructured ? stats.replies : legacy[1];
+        const repostsVal = hasStructured ? stats.reposts : legacy[2];
+        wrap.appendChild(makeLikeButton(post, cleanCount(likesVal)));
+        wrap.appendChild(makeActionItem("reply", iconThreadComment(), cleanCount(repliesVal), `Reply on ${labelPrefix}`, targetUrl));
+        wrap.appendChild(makeActionItem("repost", iconThreadRepost(), cleanCount(repostsVal), `Repost on ${labelPrefix}`, targetUrl));
       }
     }
 
@@ -1301,10 +1306,12 @@
       renderStatus(data.status);
       if (!data.started && !(data.status && data.status.refreshing)) {
         state.reloadAfterRefresh = false;
+        finishPullRefresh();
         await loadPage({ reset: true });
       }
     } catch (err) {
       state.reloadAfterRefresh = false;
+      finishPullRefresh();
       els.alertBanner.textContent = `Refresh failed: ${err.message}`;
       els.alertBanner.classList.remove("hidden");
     }
@@ -1553,6 +1560,200 @@
   window.addEventListener("pagehide", () => {
     void flushSeenNow({ beacon: true });
   });
+
+  // Overscroll top -> pull / refresh (touch drag & desktop wheel/trackpad overscroll)
+  const PULL_THRESHOLD = 64;
+  const PULL_MAX = 96;
+  const PULL_HOLD = 44;
+  const PULL_COOLDOWN_MS = 2_500;
+  const WHEEL_TRIGGER = 105;
+  const TOP_SETTLE_MS = 160;
+
+  const pull = {
+    touchActive: false,
+    touchDragging: false,
+    startX: 0,
+    startY: 0,
+    dist: 0,
+    wheelAcc: 0,
+    wheelDecayTimer: null,
+    activeRefresh: false,
+    lastTriggeredAt: 0,
+    atTopSince: window.scrollY <= 0 ? Date.now() : 0,
+  };
+
+  function renderPullIndicator(height, { dragging = false, ready = false, refreshing = false, label = "Pull to refresh" } = {}) {
+    if (!els.pullIndicator) return;
+    els.pullIndicator.classList.toggle("dragging", dragging);
+    els.pullIndicator.classList.toggle("ready", ready);
+    els.pullIndicator.classList.toggle("refreshing", refreshing);
+    els.pullIndicator.style.height = `${Math.round(height)}px`;
+    els.pullIndicator.style.opacity = height > 4 ? String(Math.min(1, height / 36)) : "0";
+    if (els.pullLabel) els.pullLabel.textContent = label;
+    if (els.pullIcon && !refreshing) {
+      const deg = Math.min(360, (height / PULL_THRESHOLD) * 240);
+      els.pullIcon.style.transform = `rotate(${deg}deg)`;
+    } else if (els.pullIcon) {
+      els.pullIcon.style.transform = "";
+    }
+  }
+
+  function resetPullVisual() {
+    pull.dist = 0;
+    pull.wheelAcc = 0;
+    if (pull.wheelDecayTimer) {
+      window.clearTimeout(pull.wheelDecayTimer);
+      pull.wheelDecayTimer = null;
+    }
+    if (!pull.activeRefresh) {
+      renderPullIndicator(0);
+    }
+  }
+
+  function finishPullRefresh() {
+    if (!pull.activeRefresh) return;
+    pull.activeRefresh = false;
+    resetPullVisual();
+  }
+
+  function startPullRefresh() {
+    const now = Date.now();
+    if (state.refreshing || pull.activeRefresh || now - pull.lastTriggeredAt < PULL_COOLDOWN_MS) {
+      resetPullVisual();
+      return;
+    }
+    pull.lastTriggeredAt = now;
+    pull.activeRefresh = true;
+    pull.dist = 0;
+    pull.wheelAcc = 0;
+    if (pull.wheelDecayTimer) {
+      window.clearTimeout(pull.wheelDecayTimer);
+      pull.wheelDecayTimer = null;
+    }
+    renderPullIndicator(PULL_HOLD, { refreshing: true, label: "Refreshing…" });
+    void triggerRefresh(state.source === "all" ? "both" : state.source, { reload: true });
+  }
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (window.scrollY > 0) {
+        pull.atTopSince = 0;
+        if (!pull.activeRefresh && (pull.dist > 0 || pull.wheelAcc > 0)) {
+          pull.touchActive = false;
+          pull.touchDragging = false;
+          resetPullVisual();
+        }
+      } else if (pull.atTopSince === 0) {
+        pull.atTopSince = Date.now();
+      }
+    },
+    { passive: true }
+  );
+
+  // Touch pull-to-refresh
+  window.addEventListener(
+    "touchstart",
+    (ev) => {
+      if (pull.activeRefresh || state.refreshing) return;
+      if (ev.touches.length !== 1 || window.scrollY > 0) return;
+      const t = ev.target;
+      if (t && t.closest && t.closest("input, textarea, select")) return;
+      pull.touchActive = true;
+      pull.touchDragging = false;
+      pull.startX = ev.touches[0].clientX;
+      pull.startY = ev.touches[0].clientY;
+      pull.dist = 0;
+    },
+    { passive: true }
+  );
+
+  window.addEventListener(
+    "touchmove",
+    (ev) => {
+      if (!pull.touchActive || ev.touches.length !== 1) return;
+      if (window.scrollY > 0) {
+        pull.touchActive = false;
+        pull.touchDragging = false;
+        resetPullVisual();
+        return;
+      }
+      const dx = Math.abs(ev.touches[0].clientX - pull.startX);
+      const dy = ev.touches[0].clientY - pull.startY;
+      if (!pull.touchDragging) {
+        if (dy <= 6 || dx > dy) {
+          if (dx > 10 || dy < -6) pull.touchActive = false;
+          return;
+        }
+        pull.touchDragging = true;
+      }
+      if (dy <= 0) {
+        pull.dist = 0;
+        renderPullIndicator(0, { dragging: true });
+        return;
+      }
+      ev.preventDefault();
+      pull.dist = PULL_MAX * (1 - Math.exp(-dy / 145));
+      const ready = pull.dist >= PULL_THRESHOLD;
+      renderPullIndicator(pull.dist, {
+        dragging: true,
+        ready,
+        label: ready ? "Release to refresh" : "Pull to refresh",
+      });
+    },
+    { passive: false }
+  );
+
+  function endTouchPull() {
+    if (!pull.touchActive) return;
+    const triggered = pull.touchDragging && pull.dist >= PULL_THRESHOLD;
+    pull.touchActive = false;
+    pull.touchDragging = false;
+    if (triggered) {
+      startPullRefresh();
+    } else {
+      resetPullVisual();
+    }
+  }
+  window.addEventListener("touchend", endTouchPull, { passive: true });
+  window.addEventListener("touchcancel", endTouchPull, { passive: true });
+
+  // Desktop wheel / trackpad top overscroll
+  window.addEventListener(
+    "wheel",
+    (ev) => {
+      if (pull.activeRefresh || state.refreshing || ev.ctrlKey) return;
+      if (window.scrollY > 0 || ev.deltaY >= 0 || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) {
+        if (pull.wheelAcc > 0) resetPullVisual();
+        return;
+      }
+      // Ignore inertial scroll right after arriving at the top
+      if (!pull.atTopSince || Date.now() - pull.atTopSince < TOP_SETTLE_MS) return;
+      if (Date.now() - pull.lastTriggeredAt < PULL_COOLDOWN_MS) return;
+      const target = ev.target;
+      if (target && target.closest && target.closest("input, textarea, select")) return;
+
+      pull.wheelAcc = Math.min(WHEEL_TRIGGER, pull.wheelAcc + Math.min(38, -ev.deltaY * 0.4));
+      const height = (pull.wheelAcc / WHEEL_TRIGGER) * PULL_THRESHOLD;
+      const ready = pull.wheelAcc >= WHEEL_TRIGGER;
+      renderPullIndicator(height, {
+        dragging: true,
+        ready,
+        label: ready ? "Refreshing…" : "Scroll up again to refresh",
+      });
+
+      if (ready) {
+        startPullRefresh();
+        return;
+      }
+      if (pull.wheelDecayTimer) window.clearTimeout(pull.wheelDecayTimer);
+      pull.wheelDecayTimer = window.setTimeout(() => {
+        pull.wheelDecayTimer = null;
+        resetPullVisual();
+      }, 320);
+    },
+    { passive: true }
+  );
 
   // Keyboard shortcuts
   document.addEventListener("keydown", (ev) => {

@@ -134,6 +134,12 @@ export function parseXSnapshot(text: string, elements?: SnapshotElement[]): XSna
           reposts: trailingCounts[0],
           likes: trailingCounts[1],
         };
+      } else if (trailingCounts.length === 1) {
+        stats = {
+          replies: "0",
+          reposts: "0",
+          likes: trailingCounts[0],
+        };
       } else if (trailingCounts.length > 0) {
         stats = { raw: trailingCounts };
       }

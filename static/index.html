@@ -79,6 +79,13 @@
 
     <main class="layout">
       <section class="feed-col" aria-live="polite">
+        <div id="pull-indicator" class="pull-indicator" aria-hidden="true">
+          <svg id="pull-icon" class="pull-icon" viewBox="0 0 24 24" width="16" height="16">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M21 3v5.5h-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span id="pull-label" class="pull-label">Pull to refresh</span>
+        </div>
         <div id="alert-banner" class="alert hidden"></div>
         <div id="feed-list" class="feed-list"></div>
         <div id="sentinel" class="sentinel">
