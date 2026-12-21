@@ -1,12 +1,12 @@
 // X (x.com) source.
 //
 // Strategies, in the order `fetchLatest` tries them for target "auto":
-//   1. ardia      – warm background tab in a dedicated Ardia session (rich DOM extraction)
+//   1. ardia      – warm background tab in a dedicated Ardia session (Relay store / GraphQL)
 //   2. extension  – snapshot of an X tab in the user's browser via sq (text parsing)
 //   3. headless   – sq's headless browser (text parsing), when explicitly selected
 
 import type { FetchResult, LikeResult } from "../../lib/types.ts";
-import { ArdiaSession } from "../../utils/browser/ardia.ts";
+import { ArdiaSession, isArdiaUnreachableError } from "../../utils/browser/ardia.ts";
 import {
   isErrorPage,
   snapshotFirstAvailable,
@@ -22,6 +22,18 @@ import { isXHomeUrl, X_HOME_URL } from "./urls.ts";
 
 const SNAPSHOT_OPTS = { label: "x", url: X_HOME_URL, urlMatcher: isXHomeUrl } as const;
 
+/**
+ * Once Ardia has succeeded, require this many consecutive transient Ardia
+ * failures before degrading to the non-rich `sq` extension fallback.
+ * Unreachable Ardia or login-required errors still fall back immediately.
+ */
+const ARDIA_TRANSIENT_FALLBACK_THRESHOLD = 3;
+
+function isHardArdiaFailure(error: string | undefined): boolean {
+  if (!error) return false;
+  return isArdiaUnreachableError(error) || /requires login/i.test(error);
+}
+
 class XSource implements FeedSource {
   readonly name = "x";
   private readonly target: string;
@@ -30,8 +42,10 @@ class XSource implements FeedSource {
   private readonly allowOpenExtension: boolean;
   /** Extension tab that worked last time; snapshotted directly on the next poll. */
   private cachedExtensionTabId: string | number | null = null;
-  /** Both feeds are read on the first successful fetch, afterwards only the visible one. */
+  /** Both feeds are read on the first successful fetch, afterwards merged from Relay store/cache. */
   private bootstrapped = false;
+  /** Consecutive transient failures on Ardia since the last healthy fetch. */
+  private consecutiveArdiaFailures = 0;
 
   constructor(ctx: SourceContext) {
     this.target = ctx.target;
@@ -49,8 +63,19 @@ class XSource implements FeedSource {
     const warm = this.warmTab();
     if (warm) {
       const res = await warm.fetch({ reloadPage: reload, fetchBothFeeds: reload || !this.bootstrapped });
-      if (res.ok) this.bootstrapped = true;
-      if (res.ok || this.target === "ardia") return res;
+      if (res.ok) {
+        this.bootstrapped = true;
+        this.consecutiveArdiaFailures = 0;
+        return res;
+      }
+      if (this.target === "ardia") return res;
+
+      this.consecutiveArdiaFailures += 1;
+      const shouldFallback =
+        !this.bootstrapped ||
+        isHardArdiaFailure(res.error) ||
+        this.consecutiveArdiaFailures >= ARDIA_TRANSIENT_FALLBACK_THRESHOLD;
+      if (!shouldFallback) return res;
     } else if (this.target === "ardia") {
       return { ok: false, error: "ardia binary not found" };
     }
@@ -115,7 +140,10 @@ async function fetchOnce(ctx: SourceContext): Promise<FetchResult> {
       try {
         const session = new ArdiaSession(ctx.ardiaBin, "yafeed-x-cli");
         const val = await session.script(buildOneShotScript(true), 45_000, { close: true });
-        return extractValueToResult(val, { reusedTab: false });
+        const result = extractValueToResult(val, { reusedTab: false });
+        if (result.ok) return result;
+        attempts.push(`ardia: ${result.error ?? "failed"}`);
+        if (mode === "ardia") return { ...result, attempts };
       } catch (err) {
         attempts.push(`ardia: ${errorMessage(err)}`);
         if (mode === "ardia") return { ok: false, error: attempts.join("; "), attempts };

@@ -13,6 +13,26 @@ export function isXHomeUrl(url: string): boolean {
   return clean === "https://x.com/home" || clean === "https://twitter.com/home";
 }
 
+export function isXUrl(url: string): boolean {
+  const clean = cleanUrl(url);
+  return (
+    clean === "https://x.com" ||
+    clean.startsWith("https://x.com/") ||
+    clean === "https://twitter.com" ||
+    clean.startsWith("https://twitter.com/")
+  );
+}
+
+export function isXLoginUrl(url: string): boolean {
+  const clean = cleanUrl(url).toLowerCase();
+  return (
+    clean.includes("/i/flow/login") ||
+    clean === "https://x.com/login" ||
+    clean === "https://twitter.com/login" ||
+    clean.includes("/account/access")
+  );
+}
+
 /** Extracts the numeric tweet id from a permalink, or null. */
 export function parseXPostId(postUrl: string): string | null {
   const m = cleanUrl(postUrl).match(X_POST_URL_RE);
