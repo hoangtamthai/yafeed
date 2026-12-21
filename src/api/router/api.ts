@@ -1,11 +1,12 @@
 // HTTP API routes. All source-specific behaviour is behind TimelineStore.
 //
-//   GET  /api/events     Server-Sent Events (status, new_posts, older_posts, updated_posts)
+//   GET  /api/events     Server-Sent Events (status, new_posts, older_posts, updated_posts, posts_seen)
 //   GET  /api/status     ServerStatus
-//   GET  /api/feed       ?source=all|<name>&feed=all|for_you|following&q=&before=<cursor>&limit=
+//   GET  /api/feed       ?source=all|<name>&feed=all|for_you|following&seen=unseen|seen|all&q=&before=<cursor>&limit=
 //   POST /api/refresh    { source?: "both"|<name>, reload?: boolean }  (?wait=1 to block)
 //   POST /api/more       { source?: "both"|<name>, feed?: string }     older posts
 //   POST /api/like       { id: string, liked?: boolean }
+//   POST /api/seen       { ids?: string[], all?: boolean, source?: string, feed?: string }
 //   GET  /*              static files from ./static
 
 import type { EventBroker } from "../../service/timeline/event-broker.ts";
@@ -41,9 +42,12 @@ export function createHandler(deps: {
       if (path === "/api/feed") {
         const p = url.searchParams;
         const parsedLimit = Number.parseInt(p.get("limit") ?? "20", 10);
+        const rawSeen = (p.get("seen") ?? "all").toLowerCase();
+        const seen = rawSeen === "unseen" || rawSeen === "seen" ? rawSeen : "all";
         const result = store.queryFeed({
           source: (p.get("source") ?? "all").toLowerCase(),
           feed: (p.get("feed") ?? "all").toLowerCase(),
+          seen,
           q: p.get("q") ?? "",
           before: p.get("before"),
           limit: Number.isFinite(parsedLimit) ? parsedLimit : 20,
@@ -82,6 +86,21 @@ export function createHandler(deps: {
         const desired = typeof body.liked === "boolean" ? body.liked : null;
         const { statusCode, ...payload } = await store.toggleLike(postId, desired);
         return jsonResponse(req, payload.ok ? 200 : statusCode ?? 502, payload);
+      }
+
+      if (path === "/api/seen") {
+        if (body.all === true) {
+          const source = String(body.source ?? "all").toLowerCase();
+          const feed = String(body.feed ?? "all").toLowerCase();
+          const { marked, status } = store.markAllSeen({ source, feed });
+          return jsonResponse(req, 200, { ok: true, marked, status });
+        }
+        const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+        if (ids.length === 0) {
+          return jsonResponse(req, 400, { ok: false, error: "Missing ids or all: true" });
+        }
+        const { marked, status } = store.markSeen(ids);
+        return jsonResponse(req, 200, { ok: true, marked, status });
       }
 
       return jsonResponse(req, 404, { error: "Not found" });

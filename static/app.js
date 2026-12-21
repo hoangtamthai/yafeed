@@ -1,19 +1,33 @@
 (() => {
   const PAGE_SIZE = 20;
   const AUTO_OLDER_COOLDOWN_MS = 8_000;
+  const SEEN_DWELL_MS = 700;
+  const SEEN_FLUSH_MS = 1_200;
+  const SHOW_SEEN_KEY = "yafeed.showSeen";
 
   const state = {
     source: "all",
     feed: "all",
     q: "",
+    showSeen: (() => {
+      try {
+        return window.localStorage.getItem(SHOW_SEEN_KEY) === "1";
+      } catch {
+        return false;
+      }
+    })(),
     nextCursor: null,
     total: 0,
     hasMore: false,
     loadingPage: false,
     loadingOlder: false,
     refreshing: false,
+    reloadAfterRefresh: false,
+    lastStatus: null,
     lastAutoOlder: 0,
     renderedIds: new Set(),
+    seenIds: new Set(),
+    pendingSeenIds: new Set(),
     pendingNewPosts: [],
     focusedIndex: -1,
     evtSource: null,
@@ -43,10 +57,120 @@
     newsPanel: document.getElementById("news-panel"),
     newsList: document.getElementById("news-list"),
     autoOlderToggle: document.getElementById("auto-older-toggle"),
+    showSeenToggle: document.getElementById("show-seen-toggle"),
+    markAllSeenBtn: document.getElementById("mark-all-seen-btn"),
   };
 
   const pendingLikes = new Set();
+  const viewTimers = new Map();
+  let seenFlushTimer = null;
   let alertTimer = null;
+
+  function syncShowSeenUi() {
+    document.body.classList.toggle("showing-seen", state.showSeen);
+    if (els.showSeenToggle) els.showSeenToggle.checked = state.showSeen;
+  }
+  syncShowSeenUi();
+
+  function clearViewTimers() {
+    for (const timer of viewTimers.values()) window.clearTimeout(timer);
+    viewTimers.clear();
+  }
+
+  async function flushSeenNow({ beacon = false } = {}) {
+    if (seenFlushTimer) {
+      window.clearTimeout(seenFlushTimer);
+      seenFlushTimer = null;
+    }
+    if (state.pendingSeenIds.size === 0) return;
+    const ids = [...state.pendingSeenIds];
+    state.pendingSeenIds.clear();
+
+    if (beacon && typeof navigator.sendBeacon === "function") {
+      try {
+        const blob = new Blob([JSON.stringify({ ids })], { type: "application/json" });
+        if (navigator.sendBeacon("/api/seen", blob)) return;
+      } catch {
+        // fall through to fetch
+      }
+    }
+
+    try {
+      const res = await fetch("/api/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+        keepalive: beacon,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.status) renderStatus(data.status);
+    } catch {
+      for (const id of ids) state.pendingSeenIds.add(id);
+    }
+  }
+
+  function scheduleSeenFlush() {
+    if (state.pendingSeenIds.size >= 15) {
+      void flushSeenNow();
+      return;
+    }
+    if (seenFlushTimer) return;
+    seenFlushTimer = window.setTimeout(() => {
+      seenFlushTimer = null;
+      void flushSeenNow();
+    }, SEEN_FLUSH_MS);
+  }
+
+  function queueSeen(id, card) {
+    if (!id) return;
+    if (card) card.classList.add("is-seen");
+    if (state.seenIds.has(id)) return;
+    state.seenIds.add(id);
+    state.pendingSeenIds.add(id);
+    scheduleSeenFlush();
+  }
+
+  const seenObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const card = entry.target;
+        const id = card.dataset.postId;
+        if (!id || state.seenIds.has(id)) continue;
+
+        const tallCard = entry.boundingClientRect.height > window.innerHeight * 0.6;
+        if (entry.isIntersecting && (entry.intersectionRatio >= 0.35 || tallCard)) {
+          if (!viewTimers.has(id)) {
+            const t = window.setTimeout(() => {
+              viewTimers.delete(id);
+              queueSeen(id, card);
+            }, SEEN_DWELL_MS);
+            viewTimers.set(id, t);
+          }
+        } else {
+          const existing = viewTimers.get(id);
+          if (existing) {
+            window.clearTimeout(existing);
+            viewTimers.delete(id);
+          }
+          // Scrolled past the top of the viewport => already read/skipped
+          if (!entry.isIntersecting && entry.boundingClientRect.bottom <= 80 && entry.boundingClientRect.height > 0) {
+            queueSeen(id, card);
+          }
+        }
+      }
+    },
+    { rootMargin: "-54px 0px -8% 0px", threshold: [0, 0.35] }
+  );
+
+  function observeCardForSeen(card) {
+    if (!card || !card.dataset.postId) return;
+    if (state.seenIds.has(card.dataset.postId)) {
+      card.classList.add("is-seen");
+      return;
+    }
+    seenObserver.observe(card);
+  }
 
   function showTransientError(msg) {
     if (alertTimer) {
@@ -138,12 +262,29 @@
 
   function renderStatus(status) {
     if (!status) return;
-    const counts = status.counts || {};
+    const wasRefreshing = state.refreshing;
+    state.lastStatus = status;
+
+    const counts = state.showSeen
+      ? status.counts || {}
+      : status.unseenCounts || status.counts || {};
     els.countAll.textContent = counts.all ?? 0;
     els.countX.textContent = counts.x ?? 0;
     els.countThreads.textContent = counts.threads ?? 0;
 
+    if (els.markAllSeenBtn) {
+      const unseen = status.unseenCounts || {};
+      const activeUnseen = state.source === "all" ? (unseen.all ?? 0) : (unseen[state.source] ?? 0);
+      els.markAllSeenBtn.disabled = activeUnseen <= 0;
+      els.markAllSeenBtn.textContent =
+        activeUnseen > 0 ? `Mark all as seen (${activeUnseen})` : "All caught up";
+    }
+
     state.refreshing = Boolean(status.refreshing);
+    if (wasRefreshing && !state.refreshing && state.reloadAfterRefresh) {
+      state.reloadAfterRefresh = false;
+      void loadPage({ reset: true });
+    }
     els.refreshBtn.disabled = state.refreshing;
     els.refreshBtn.classList.toggle("spinning", state.refreshing);
     els.refreshBtn.title = state.refreshing ? "Pulling…" : "Refresh (r)";
@@ -708,6 +849,11 @@
     card.dataset.postUrl = post.url || "";
     card.dataset.source = post.source;
     card.dataset.richSig = richSignature(post);
+    if (post.seenAt || state.seenIds.has(post.id)) {
+      state.seenIds.add(post.id);
+      card.classList.add("is-seen");
+    }
+    card.addEventListener("click", () => queueSeen(post.id, card), { passive: true });
 
     if (post.reposted) {
       const repRow = el("div", isX ? "x-reposted" : "th-reposted");
@@ -921,7 +1067,9 @@
         const wasFocused = card.classList.contains("focused");
         const replacement = buildCard(post);
         if (wasFocused) replacement.classList.add("focused");
+        seenObserver.unobserve(card);
         card.replaceWith(replacement);
+        observeCardForSeen(replacement);
         return true;
       }
       const mergedPost = { ...post, url: post.url || card.dataset.postUrl || null };
@@ -959,13 +1107,18 @@
     if (empty) empty.remove();
 
     const frag = document.createDocumentFragment();
+    const addedCards = [];
     for (const post of state.pendingNewPosts) {
       if (state.renderedIds.has(post.id) || !matchesFilter(post)) continue;
+      if (!state.showSeen && !state.q && (post.seenAt || state.seenIds.has(post.id))) continue;
       state.renderedIds.add(post.id);
-      frag.appendChild(buildCard(post, { fresh: true }));
+      const card = buildCard(post, { fresh: true });
+      addedCards.push(card);
+      frag.appendChild(card);
     }
     els.feedList.prepend(frag);
-    state.total += state.pendingNewPosts.length;
+    for (const card of addedCards) observeCardForSeen(card);
+    state.total += addedCards.length;
     state.pendingNewPosts = [];
     updateNewPostsPill();
     if (scrollTop) window.scrollTo({ top: 0, behavior: "smooth" });
@@ -986,20 +1139,66 @@
       return;
     }
     els.loadOlderBtn.disabled = false;
+    const unseenOnly = !state.showSeen && !state.q;
     if (state.hasMore) {
-      els.sentinelText.textContent = `Loaded ${state.renderedIds.size} of ${state.total} — scroll for more`;
+      els.sentinelText.textContent = unseenOnly
+        ? `Loaded ${state.renderedIds.size} new — scroll for more`
+        : `Loaded ${state.renderedIds.size} of ${state.total} — scroll for more`;
       els.loadOlderBtn.classList.add("hidden");
       return;
     }
+    if (unseenOnly && state.renderedIds.size === 0) {
+      els.sentinelText.textContent = "";
+      els.loadOlderBtn.classList.add("hidden");
+      return;
+    }
+    const count = unseenOnly ? state.renderedIds.size : state.total;
     els.sentinelText.textContent =
-      state.total > 0 ? `Showing all ${state.total} cached posts.` : "No matching posts.";
+      count > 0
+        ? unseenOnly
+          ? `Showing ${count} new post${count === 1 ? "" : "s"}.`
+          : `Showing all ${count} cached posts.`
+        : "No matching posts.";
     els.loadOlderBtn.classList.remove("hidden");
+  }
+
+  function buildEmptyState() {
+    const unseenOnly = !state.showSeen && !state.q;
+    const box = el("div", "empty");
+    box.appendChild(
+      el(
+        "p",
+        null,
+        unseenOnly
+          ? "You're all caught up — no new posts right now."
+          : "No posts match this filter yet. Try clearing search or clicking Refresh."
+      )
+    );
+    if (unseenOnly) {
+      const actions = el("div", "empty-actions");
+      const refreshBtn = el("button", "btn-ghost", "Refresh");
+      refreshBtn.type = "button";
+      refreshBtn.addEventListener("click", () => {
+        triggerRefresh(state.source === "all" ? "both" : state.source, { reload: true });
+      });
+      const showBtn = el("button", "btn-ghost", "Show seen posts");
+      showBtn.type = "button";
+      showBtn.addEventListener("click", () => setShowSeen(true));
+      actions.append(refreshBtn, showBtn);
+      box.appendChild(actions);
+    }
+    return box;
   }
 
   async function loadPage({ reset = false } = {}) {
     if (state.loadingPage) return;
+    if (reset) {
+      clearViewTimers();
+      await flushSeenNow();
+    }
     state.loadingPage = true;
     if (reset) {
+      seenObserver.disconnect();
       state.nextCursor = null;
       state.renderedIds.clear();
       state.pendingNewPosts = [];
@@ -1010,9 +1209,11 @@
     updateSentinel();
 
     try {
+      const seenParam = state.showSeen || state.q ? "all" : "unseen";
       const params = new URLSearchParams({
         source: state.source,
         feed: state.feed,
+        seen: seenParam,
         q: state.q,
         limit: String(PAGE_SIZE),
       });
@@ -1023,17 +1224,19 @@
 
       const items = Array.isArray(data.items) ? data.items : [];
       if (reset && items.length === 0) {
-        els.feedList.appendChild(
-          el("div", "empty", "No posts match this filter yet. Try clearing search or clicking Refresh.")
-        );
+        els.feedList.appendChild(buildEmptyState());
       } else {
         const frag = document.createDocumentFragment();
+        const addedCards = [];
         for (const post of items) {
           if (state.renderedIds.has(post.id)) continue;
           state.renderedIds.add(post.id);
-          frag.appendChild(buildCard(post));
+          const card = buildCard(post);
+          addedCards.push(card);
+          frag.appendChild(card);
         }
         els.feedList.appendChild(frag);
+        for (const card of addedCards) observeCardForSeen(card);
       }
 
       state.nextCursor = data.nextCursor || null;
@@ -1048,7 +1251,46 @@
     }
   }
 
+  function setShowSeen(next) {
+    state.showSeen = Boolean(next);
+    try {
+      window.localStorage.setItem(SHOW_SEEN_KEY, state.showSeen ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+    syncShowSeenUi();
+    if (state.lastStatus) renderStatus(state.lastStatus);
+    void loadPage({ reset: true });
+  }
+
+  async function markAllSeen() {
+    clearViewTimers();
+    state.pendingSeenIds.clear();
+    try {
+      const res = await fetch("/api/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true, source: state.source, feed: state.feed }),
+      });
+      const data = await res.json();
+      if (data.status) renderStatus(data.status);
+      for (const id of state.renderedIds) state.seenIds.add(id);
+      if (!state.showSeen) {
+        await loadPage({ reset: true });
+      } else {
+        for (const card of els.feedList.querySelectorAll(".card")) {
+          card.classList.add("is-seen");
+        }
+      }
+    } catch (err) {
+      showTransientError(`Failed to mark posts as seen: ${err.message}`);
+    }
+  }
+
   async function triggerRefresh(source = "both", { reload = true } = {}) {
+    clearViewTimers();
+    await flushSeenNow();
+    state.reloadAfterRefresh = true;
     try {
       const res = await fetch("/api/refresh", {
         method: "POST",
@@ -1057,7 +1299,12 @@
       });
       const data = await res.json();
       renderStatus(data.status);
+      if (!data.started && !(data.status && data.status.refreshing)) {
+        state.reloadAfterRefresh = false;
+        await loadPage({ reset: true });
+      }
     } catch (err) {
+      state.reloadAfterRefresh = false;
       els.alertBanner.textContent = `Refresh failed: ${err.message}`;
       els.alertBanner.classList.remove("hidden");
     }
@@ -1080,13 +1327,18 @@
         els.sentinelText.textContent = `Could not scroll older posts: ${data.error}`;
       } else if (Array.isArray(data.posts) && data.posts.length) {
         const frag = document.createDocumentFragment();
+        const addedCards = [];
         for (const post of data.posts) {
           if (state.renderedIds.has(post.id) || !matchesFilter(post)) continue;
+          if (!state.showSeen && !state.q && (post.seenAt || state.seenIds.has(post.id))) continue;
           state.renderedIds.add(post.id);
-          frag.appendChild(buildCard(post, { fresh: true }));
+          const card = buildCard(post, { fresh: true });
+          addedCards.push(card);
+          frag.appendChild(card);
         }
         els.feedList.appendChild(frag);
-        state.total += data.posts.length;
+        for (const card of addedCards) observeCardForSeen(card);
+        state.total += addedCards.length;
       } else {
         els.sentinelText.textContent = "No additional older posts loaded on that scroll.";
       }
@@ -1125,7 +1377,12 @@
       try {
         const payload = JSON.parse(ev.data);
         const incoming = (payload.posts || []).filter(
-          (p) => !state.renderedIds.has(p.id) && !state.pendingNewPosts.some((x) => x.id === p.id) && matchesFilter(p)
+          (p) =>
+            !p.seenAt &&
+            !state.seenIds.has(p.id) &&
+            !state.renderedIds.has(p.id) &&
+            !state.pendingNewPosts.some((x) => x.id === p.id) &&
+            matchesFilter(p)
         );
         if (!incoming.length) return;
         state.pendingNewPosts = [...incoming, ...state.pendingNewPosts];
@@ -1141,15 +1398,38 @@
     es.addEventListener("older_posts", (ev) => {
       try {
         const payload = JSON.parse(ev.data);
-        const incoming = (payload.posts || []).filter((p) => !state.renderedIds.has(p.id) && matchesFilter(p));
+        const incoming = (payload.posts || []).filter(
+          (p) =>
+            !state.renderedIds.has(p.id) &&
+            matchesFilter(p) &&
+            (state.showSeen || state.q || (!p.seenAt && !state.seenIds.has(p.id)))
+        );
         if (!incoming.length) return;
         const frag = document.createDocumentFragment();
+        const addedCards = [];
         for (const p of incoming) {
           state.renderedIds.add(p.id);
-          frag.appendChild(buildCard(p, { fresh: true }));
+          const card = buildCard(p, { fresh: true });
+          addedCards.push(card);
+          frag.appendChild(card);
         }
         els.feedList.appendChild(frag);
+        for (const card of addedCards) observeCardForSeen(card);
         updateSentinel();
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("posts_seen", (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (Array.isArray(payload.ids)) {
+          const idSet = new Set(payload.ids);
+          for (const id of idSet) state.seenIds.add(id);
+          for (const card of els.feedList.querySelectorAll(".card")) {
+            if (idSet.has(card.dataset.postId)) card.classList.add("is-seen");
+          }
+        }
       } catch {
         // ignore
       }
@@ -1173,6 +1453,7 @@
     state.focusedIndex = Math.max(0, Math.min(cards.length - 1, nextIdx));
     const card = cards[state.focusedIndex];
     card.classList.add("focused");
+    queueSeen(card.dataset.postId, card);
     card.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
@@ -1259,6 +1540,19 @@
   });
   els.newPostsPill.addEventListener("click", () => flushPendingNewPosts({ scrollTop: true }));
   els.loadOlderBtn.addEventListener("click", loadOlder);
+  if (els.showSeenToggle) {
+    els.showSeenToggle.addEventListener("change", () => setShowSeen(els.showSeenToggle.checked));
+  }
+  if (els.markAllSeenBtn) {
+    els.markAllSeenBtn.addEventListener("click", () => void markAllSeen());
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushSeenNow({ beacon: true });
+  });
+  window.addEventListener("pagehide", () => {
+    void flushSeenNow({ beacon: true });
+  });
 
   // Keyboard shortcuts
   document.addEventListener("keydown", (ev) => {
@@ -1295,6 +1589,7 @@
       } else if (
         !state.hasMore &&
         !state.loadingOlder &&
+        state.renderedIds.size > 0 &&
         els.autoOlderToggle.checked &&
         Date.now() - state.lastAutoOlder > AUTO_OLDER_COOLDOWN_MS
       ) {

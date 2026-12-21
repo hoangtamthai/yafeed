@@ -1406,6 +1406,34 @@ kbd {
   font-size: 14px;
 }
 
+.empty-actions {
+  margin-top: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mark-seen-btn {
+  margin-top: 12px;
+  width: 100%;
+  font-size: 12.5px;
+  padding: 7px 12px;
+}
+
+.mark-seen-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+body.showing-seen .card.is-seen {
+  opacity: 0.72;
+}
+
+body.showing-seen .card.is-seen:hover {
+  opacity: 1;
+}
+
 .hidden {
   display: none !important;
 }

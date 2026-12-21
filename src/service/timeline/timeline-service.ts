@@ -90,6 +90,7 @@ export class TimelineStore {
       lastRefreshAdded: this.lastRefreshAdded,
       lastRefreshDurationMs: { ...this.lastRefreshDurationMs },
       counts: this.db.getCounts(this.sourceNames),
+      unseenCounts: this.db.getUnseenCounts(this.sourceNames),
       meta: this.db.getMeta(),
     };
   }
@@ -316,6 +317,36 @@ export class TimelineStore {
       ),
       status: this.status(),
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // Seen tracking
+  // -------------------------------------------------------------------------
+
+  markSeen(ids: readonly string[]): { marked: number; status: ServerStatus } {
+    const clean = ids
+      .map((id) => String(id ?? "").trim())
+      .filter(Boolean)
+      .slice(0, 500);
+    const marked = this.db.markSeen(clean, nowIso());
+    const status = this.status();
+    if (marked > 0) {
+      this.broker.publish("posts_seen", { ids: clean });
+      this.broker.publish("status", status);
+    }
+    return { marked, status };
+  }
+
+  markAllSeen(opts?: { source?: string; feed?: string }): { marked: number; status: ServerStatus } {
+    const source = opts?.source && this.slots.has(opts.source) ? opts.source : "all";
+    const feed = opts?.feed === "for_you" || opts?.feed === "following" ? opts.feed : "all";
+    const marked = this.db.markAllSeen({ source, feed }, nowIso());
+    const status = this.status();
+    if (marked > 0) {
+      this.broker.publish("posts_seen", { all: true, source, feed });
+      this.broker.publish("status", status);
+    }
+    return { marked, status };
   }
 
   // -------------------------------------------------------------------------

@@ -97,7 +97,10 @@ export interface StoredPostInput {
 export interface PostRecord extends Omit<StoredPostInput, "liked" | "sortKey"> {
   cursor: string;
   liked: boolean;
+  seenAt: string | null;
 }
+
+export type SeenFilter = "unseen" | "seen" | "all";
 
 // ---------------------------------------------------------------------------
 // Results returned by sources
@@ -170,12 +173,14 @@ export interface ServerStatus {
   lastRefreshAdded: number;
   lastRefreshDurationMs: Record<SourceName, number>;
   counts: SourceCounts;
+  unseenCounts: SourceCounts;
   meta: Record<SourceName, SourceMeta>;
 }
 
 export interface FeedQuery {
   source?: string;
   feed?: string;
+  seen?: SeenFilter;
   q?: string;
   before?: string | null;
   limit?: number;
