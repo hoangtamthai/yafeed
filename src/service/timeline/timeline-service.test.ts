@@ -123,7 +123,7 @@ describe("TimelineStore refresh & scrollMore", () => {
 });
 
 describe("X buildFetchScript", () => {
-  test("generates valid JS that reloads on reloadPage=true and falls back to reload on stalled queue", () => {
+  test("generates valid JS with Relay live refresh on reloadPage=true", () => {
     const reloadScript = buildFetchScript("t1", {
       reloadPage: true,
       fetchBothFeeds: true,
@@ -139,8 +139,8 @@ describe("X buildFetchScript", () => {
     new Function("attachTab", "sleep", `return (async () => {${reloadScript}})`);
     new Function("attachTab", "sleep", `return (async () => {${pollScript}})`);
 
-    expect(reloadScript).toContain("/^Show\\s+\\d+\\s+posts?$/i");
-    expect(reloadScript).toContain("await p.reload();");
-    expect(pollScript).toContain("if (await hasShowQueued())");
+    expect(reloadScript).toContain("reloadPage: true");
+    expect(pollScript).toContain("reloadPage: false");
+    expect(reloadScript).toContain("fetchLiveFeed");
   });
 });
