@@ -41,6 +41,7 @@ interface PostRow {
   tag: string | null;
   thread_part: string | null;
   liked: number;
+  seen_at: string | null;
   fetched_at: string;
   updated_at: string;
   sort_key: number;
@@ -79,15 +80,17 @@ export class FeedDB {
 
   private readonly stmtGetPost: Statement<PostRow, [string]>;
   private readonly stmtGetExisting: Statement<ExistingPostRow, [string]>;
-  private readonly stmtFindLegacy: Statement<{ id: string }, [string, string, string]>;
+  private readonly stmtFindLegacy: Statement<{ id: string; seen_at: string | null }, [string, string, string]>;
   private readonly stmtDeletePost: Statement<unknown, [string]>;
   private readonly stmtDeleteFts: Statement<unknown, [string]> | null;
   private readonly stmtInsertPost: Statement<unknown, SQLQueryBindings[]>;
   private readonly stmtInsertFts: Statement<unknown, [string, string, string, string, string, string]> | null;
   private readonly stmtUpdatePost: Statement<unknown, SQLQueryBindings[]>;
   private readonly stmtUpdateLike: Statement<unknown, [number, string, string, string]>;
+  private readonly stmtMarkSeenOne: Statement<unknown, [string, string]>;
   private readonly stmtSetMeta: Statement<unknown, [string, string]>;
   private readonly stmtCounts: Statement<{ source: string; c: number }, []>;
+  private readonly stmtUnseenCounts: Statement<{ source: string; c: number }, []>;
   private readonly stmtTotal: Statement<{ c: number }, []>;
   private readonly stmtMinSortKey: Statement<{ m: number | null }, [string]>;
   private readonly stmtDropIds: Statement<{ id: string }, [number]>;
@@ -123,6 +126,7 @@ export class FeedDB {
         tag TEXT,
         thread_part TEXT,
         liked INTEGER NOT NULL DEFAULT 0,
+        seen_at TEXT,
         fetched_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         sort_key REAL NOT NULL
@@ -145,6 +149,10 @@ export class FeedDB {
     if (!cols.has("liked")) {
       this.db.exec("ALTER TABLE posts ADD COLUMN liked INTEGER NOT NULL DEFAULT 0;");
     }
+    if (!cols.has("seen_at")) {
+      this.db.exec("ALTER TABLE posts ADD COLUMN seen_at TEXT;");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_posts_seen_sort ON posts(seen_at, sort_key DESC, id DESC);");
 
     try {
       this.db.exec(`
@@ -175,7 +183,7 @@ export class FeedDB {
       "SELECT id, stats_json, age, url, avatar, images_json, media_json, card_json, quoted_json, reposted, liked, created_at, sort_key FROM posts WHERE id = ?"
     );
     this.stmtFindLegacy = this.db.query(
-      "SELECT id FROM posts WHERE source = ? AND lower(handle) = ? AND (url IS NULL OR url = '') AND substr(text, 1, 60) = substr(?, 1, 60)"
+      "SELECT id, seen_at FROM posts WHERE source = ? AND lower(handle) = ? AND (url IS NULL OR url = '') AND substr(text, 1, 60) = substr(?, 1, 60)"
     );
     this.stmtDeletePost = this.db.query("DELETE FROM posts WHERE id = ?");
     this.stmtDeleteFts = this.ftsEnabled ? this.db.query("DELETE FROM posts_fts WHERE id = ?") : null;
@@ -183,8 +191,8 @@ export class FeedDB {
       INSERT INTO posts(
         id, source, feed, author, handle, age, created_at, url, text,
         avatar, images_json, stats_json, media_json, card_json, quoted_json,
-        reposted, tag, thread_part, liked, fetched_at, updated_at, sort_key
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        reposted, tag, thread_part, liked, seen_at, fetched_at, updated_at, sort_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.stmtInsertFts = this.ftsEnabled
       ? this.db.query("INSERT INTO posts_fts(id, author, handle, text, tag, quoted_text) VALUES (?, ?, ?, ?, ?, ?)")
@@ -199,8 +207,14 @@ export class FeedDB {
     this.stmtUpdateLike = this.db.query(
       "UPDATE posts SET liked = ?, stats_json = ?, updated_at = ? WHERE id = ?"
     );
+    this.stmtMarkSeenOne = this.db.query(
+      "UPDATE posts SET seen_at = ? WHERE id = ? AND seen_at IS NULL"
+    );
     this.stmtSetMeta = this.db.query("INSERT OR REPLACE INTO meta(key, value_json) VALUES (?, ?)");
     this.stmtCounts = this.db.query("SELECT source, COUNT(*) AS c FROM posts GROUP BY source");
+    this.stmtUnseenCounts = this.db.query(
+      "SELECT source, COUNT(*) AS c FROM posts WHERE seen_at IS NULL GROUP BY source"
+    );
     this.stmtTotal = this.db.query("SELECT COUNT(*) AS c FROM posts");
     this.stmtMinSortKey = this.db.query("SELECT MIN(sort_key) AS m FROM posts WHERE source = ?");
     this.stmtDropIds = this.db.query(
@@ -230,6 +244,7 @@ export class FeedDB {
       tag: row.tag,
       threadPart: row.thread_part,
       liked: Boolean(row.liked),
+      seenAt: row.seen_at ?? null,
       fetchedAt: row.fetched_at,
       updatedAt: row.updated_at,
     };
@@ -249,6 +264,50 @@ export class FeedDB {
       counts.all += Number(r.c);
     }
     return counts;
+  }
+
+  /** Unseen post counts per source; `knownSources` are always present (0 when empty). */
+  getUnseenCounts(knownSources: readonly SourceName[] = []): SourceCounts {
+    const counts: SourceCounts = { all: 0 };
+    for (const name of knownSources) counts[name] = 0;
+    for (const r of this.stmtUnseenCounts.all()) {
+      counts[r.source] = Number(r.c);
+      counts.all += Number(r.c);
+    }
+    return counts;
+  }
+
+  /** Marks specific post ids as seen (idempotent: leaves already-seen timestamps intact). */
+  markSeen(ids: readonly string[], seenAt: string): number {
+    if (ids.length === 0) return 0;
+    let marked = 0;
+    const tx = this.db.transaction(() => {
+      for (const id of ids) {
+        if (!id) continue;
+        const info = this.stmtMarkSeenOne.run(seenAt, id) as { changes?: number } | undefined;
+        marked += Number(info?.changes ?? 0);
+      }
+    });
+    tx();
+    return marked;
+  }
+
+  /** Marks all matching unseen posts as seen. */
+  markAllSeen(opts: { source?: string; feed?: string }, seenAt: string): number {
+    const where: string[] = ["seen_at IS NULL"];
+    const params: Array<string | number> = [seenAt];
+    if (opts.source && opts.source !== "all") {
+      where.push("source = ?");
+      params.push(opts.source);
+    }
+    if (opts.feed === "for_you" || opts.feed === "following") {
+      where.push("feed = ?");
+      params.push(opts.feed);
+    }
+    const info = this.db
+      .query<unknown, Array<string | number>>(`UPDATE posts SET seen_at = ? WHERE ${where.join(" AND ")}`)
+      .run(...params) as { changes?: number } | undefined;
+    return Number(info?.changes ?? 0);
   }
 
   getMeta(): Record<SourceName, SourceMeta> {
@@ -304,9 +363,11 @@ export class FeedDB {
           const recUrl = String(rec.url ?? "").trim();
           const recHandle = String(rec.handle ?? "").trim().toLowerCase();
           const recText = String(rec.text ?? "").trim();
+          let inheritedSeenAt: string | null = null;
           if (recUrl && recHandle && recText.length >= 12) {
             const legacyRows = this.stmtFindLegacy.all(rec.source, recHandle, recText);
             for (const lr of legacyRows) {
+              if (!inheritedSeenAt && lr.seen_at) inheritedSeenAt = lr.seen_at;
               this.stmtDeletePost.run(lr.id);
               this.stmtDeleteFts?.run(lr.id);
             }
@@ -332,6 +393,7 @@ export class FeedDB {
             rec.tag,
             rec.threadPart,
             rec.liked ? 1 : 0,
+            inheritedSeenAt,
             rec.fetchedAt || fetchedAt,
             fetchedAt,
             Number(rec.sortKey)
@@ -348,7 +410,7 @@ export class FeedDB {
             );
           }
           const row = this.stmtGetPost.get(rec.id);
-          if (row) inserted.push(this.rowToPost(row));
+          if (row && !inheritedSeenAt) inserted.push(this.rowToPost(row));
         } else {
           const newStatsJson =
             rec.stats && Object.keys(rec.stats).length > 0
@@ -426,6 +488,7 @@ export class FeedDB {
     const source = opts.source ?? "all";
     const filterSource = source !== "all" && source !== "";
     const feed = opts.feed ?? "all";
+    const seen = opts.seen ?? "all";
     const query = (opts.q ?? "").trim();
     const cursor = decodeCursor(opts.before);
 
@@ -440,6 +503,11 @@ export class FeedDB {
     if (feed === "for_you" || feed === "following") {
       where.push("p.feed = ?");
       params.push(feed);
+    }
+    if (seen === "unseen") {
+      where.push("p.seen_at IS NULL");
+    } else if (seen === "seen") {
+      where.push("p.seen_at IS NOT NULL");
     }
 
     if (query) {
@@ -495,6 +563,11 @@ export class FeedDB {
       if (feed === "for_you" || feed === "following") {
         fbWhere.push("feed = ?");
         fbParams.push(feed);
+      }
+      if (seen === "unseen") {
+        fbWhere.push("seen_at IS NULL");
+      } else if (seen === "seen") {
+        fbWhere.push("seen_at IS NOT NULL");
       }
       fbWhere.push("(lower(text) LIKE ? OR lower(author) LIKE ? OR lower(handle) LIKE ?)");
       fbParams.push(like, like, like);

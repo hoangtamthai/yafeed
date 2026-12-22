@@ -72,10 +72,56 @@ export const THREADS_EXTRACT_JS = String.raw`JSON.stringify((() => {
       lines.shift();
     }
 
-    const counts = [];
-    while (lines.length && /^\d+(?:\.\d+)?[KMB]?$/.test(lines[lines.length - 1]) && counts.length < 3) {
-      counts.unshift(lines.pop());
+    const COUNT_RE = /^\d+(?:[.,]\d+)?[KMB]?$/i;
+    const btnCount = (btn) => {
+      const t = (btn.innerText || '').trim();
+      if (COUNT_RE.test(t)) return t;
+      const parts = t.split('\n').map(s => s.trim()).filter(Boolean);
+      return parts.find(l => COUNT_RE.test(l)) || '';
+    };
+
+    let liked = null;
+    let foundActionBtn = false;
+    let likes = '';
+    let replies = '';
+    let reposts = '';
+    let shares = '';
+    for (const btn of card.querySelectorAll('[role="button"], button')) {
+      const svgTitle = (btn.querySelector('svg title')?.textContent || '').trim();
+      const svgAria = (btn.querySelector('svg')?.getAttribute('aria-label') || '').trim();
+      const aria = (btn.getAttribute('aria-label') || '').trim();
+      const lbl = svgTitle || svgAria || aria;
+      if (!lbl) continue;
+      if (liked === null && /^(Like|Unlike)$/i.test(lbl)) {
+        foundActionBtn = true;
+        liked = /^unlike$/i.test(lbl);
+        likes = btnCount(btn);
+      } else if (!replies && /^(Reply|Comment)$/i.test(lbl)) {
+        foundActionBtn = true;
+        replies = btnCount(btn);
+      } else if (!reposts && /^(Repost|Unrepost|Remove)$/i.test(lbl)) {
+        foundActionBtn = true;
+        reposts = btnCount(btn);
+      } else if (!shares && /^Share$/i.test(lbl)) {
+        foundActionBtn = true;
+        shares = btnCount(btn);
+      }
     }
+
+    const fallbackCounts = [];
+    if (foundActionBtn) {
+      const expected = [likes, replies, reposts, shares].filter(Boolean);
+      for (let ei = expected.length - 1; ei >= 0; ei--) {
+        if (lines.length && lines[lines.length - 1] === expected[ei]) {
+          lines.pop();
+        }
+      }
+    } else {
+      while (lines.length && COUNT_RE.test(lines[lines.length - 1]) && fallbackCounts.length < 3) {
+        fallbackCounts.unshift(lines.pop());
+      }
+    }
+
     let threadPart = null;
     if (lines.length >= 3 && lines[lines.length - 2] === '/' && /^\d+$/.test(lines[lines.length - 3]) && /^\d+$/.test(lines[lines.length - 1])) {
       threadPart = lines[lines.length - 3] + '/' + lines[lines.length - 1];
@@ -83,22 +129,19 @@ export const THREADS_EXTRACT_JS = String.raw`JSON.stringify((() => {
     }
     lines = lines.filter(l => l !== 'Translate' && l !== 'Reply' && l !== 'Follow');
 
-    let liked = null;
-    for (const btn of card.querySelectorAll('[role="button"], button')) {
-      const svgTitle = (btn.querySelector('svg title')?.textContent || '').trim();
-      const aria = (btn.getAttribute('aria-label') || '').trim();
-      const lbl = /^(Like|Unlike)$/i.test(svgTitle) ? svgTitle : (/^(Like|Unlike)$/i.test(aria) ? aria : '');
-      if (lbl) {
-        liked = /^unlike$/i.test(lbl);
-        break;
-      }
-    }
-
     let stats = {};
-    if (counts.length === 3) {
-      stats = { likes: counts[0], replies: counts[1], reposts: counts[2] };
-    } else if (counts.length) {
-      stats = { counts };
+    if (foundActionBtn) {
+      stats = {
+        likes: likes || '0',
+        replies: replies || '0',
+        reposts: reposts || '0',
+      };
+    } else if (fallbackCounts.length) {
+      stats = {
+        likes: fallbackCounts[0] || '0',
+        replies: fallbackCounts[1] || '0',
+        reposts: fallbackCounts[2] || '0',
+      };
     }
 
     posts.push({

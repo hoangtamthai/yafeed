@@ -157,10 +157,12 @@ export function parseThreadsSnapshot(text: string, elements?: SnapshotElement[])
         }
         if (tag) post.tag = tag;
         if (threadPart) post.threadPart = threadPart;
-        if (counts.length === 3) {
-          post.stats = { likes: counts[0], replies: counts[1], reposts: counts[2] };
-        } else if (counts.length > 0) {
-          post.stats = { counts };
+        if (counts.length > 0) {
+          post.stats = {
+            likes: counts[0] ?? "0",
+            replies: counts[1] ?? "0",
+            reposts: counts[2] ?? "0",
+          };
         }
         out.push(post);
         i = j;
