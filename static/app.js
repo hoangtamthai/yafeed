@@ -1106,14 +1106,58 @@
     els.newPostsPill.classList.remove("hidden");
   }
 
+  function interleavePostsBySource(posts, maxStreak = 2) {
+    if (posts.length <= 2) return posts;
+    const buckets = new Map();
+    for (const post of posts) {
+      const key = post.source || "unknown";
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(post);
+    }
+    if (buckets.size <= 1) return posts;
+
+    const sources = [...buckets.keys()];
+    const idx = new Map(sources.map((s) => [s, 0]));
+    const out = [];
+    let lastSource = null;
+    let streak = 0;
+
+    while (out.length < posts.length) {
+      const available = sources.filter((s) => idx.get(s) < buckets.get(s).length);
+      if (!available.length) break;
+      const candidates =
+        lastSource && streak >= maxStreak && available.length > 1
+          ? available.filter((s) => s !== lastSource)
+          : available;
+      // Prefer whichever candidate's head appeared earliest in the original list
+      let pick = candidates[0];
+      for (let i = 1; i < candidates.length; i += 1) {
+        const s = candidates[i];
+        const a = buckets.get(pick)[idx.get(pick)];
+        const b = buckets.get(s)[idx.get(s)];
+        if (posts.indexOf(b) < posts.indexOf(a)) pick = s;
+      }
+      out.push(buckets.get(pick)[idx.get(pick)]);
+      idx.set(pick, idx.get(pick) + 1);
+      if (pick === lastSource) streak += 1;
+      else {
+        lastSource = pick;
+        streak = 1;
+      }
+    }
+    return out;
+  }
+
   function flushPendingNewPosts({ scrollTop = true } = {}) {
     if (!state.pendingNewPosts.length) return;
     const empty = els.feedList.querySelector(".empty");
     if (empty) empty.remove();
 
+    const ordered =
+      state.source === "all" ? interleavePostsBySource(state.pendingNewPosts, 2) : state.pendingNewPosts;
     const frag = document.createDocumentFragment();
     const addedCards = [];
-    for (const post of state.pendingNewPosts) {
+    for (const post of ordered) {
       if (state.renderedIds.has(post.id) || !matchesFilter(post)) continue;
       if (!state.showSeen && !state.q && (post.seenAt || state.seenIds.has(post.id))) continue;
       state.renderedIds.add(post.id);

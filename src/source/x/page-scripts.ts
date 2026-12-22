@@ -317,6 +317,11 @@ const waitArticles = async (ms = 12000) => {
   }
   return 0;
 };
+const hasShowQueued = () => p.evaluate(() => {
+  if (window.scrollY >= 400) return false;
+  return [...document.querySelectorAll('button, [role="button"]')]
+    .some(b => /^Show\\s+\\d+\\s+posts?$/i.test((b.innerText || '').trim()));
+});
 const clickShowQueued = () => p.evaluate(() => {
   if (window.scrollY >= 400) return false;
   const btn = [...document.querySelectorAll('button, [role="button"]')]
@@ -353,17 +358,18 @@ if (${opts.waitForArticles ? "true" : "false"}) {
 }
 
 if (${opts.reloadPage ? "true" : "false"}) {
-  const clickedQueued = await clickShowQueued();
-  if (clickedQueued) {
-    await sleep(900);
-  } else {
-    await p.reload();
-    await waitArticles(12000);
-  }
+  await p.reload();
+  await waitArticles(12000);
 } else {
   const clickedQueued = await clickShowQueued();
   if (clickedQueued) {
     await sleep(800);
+    // X hoists queued tweets inside requestAnimationFrame, which is paused in
+    // background tabs. If the "Show N posts" pill is still there, reload.
+    if (await hasShowQueued()) {
+      await p.reload();
+      await waitArticles(12000);
+    }
   }
 }
 

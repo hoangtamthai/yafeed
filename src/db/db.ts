@@ -4,7 +4,15 @@
 import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { decodeCursor, encodeCursor } from "./post.ts";
+import {
+  decodeCursor,
+  decodeMixedCursor,
+  encodeCursor,
+  encodeMixedCursor,
+  interleaveBounded,
+  MAX_SOURCE_STREAK,
+  type MixedCursor,
+} from "./post.ts";
 import type {
   FeedPage,
   FeedQuery,
@@ -70,6 +78,11 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function comparePostRows(a: PostRow, b: PostRow): number {
+  if (a.sort_key !== b.sort_key) return a.sort_key - b.sort_key;
+  return a.id > b.id ? 1 : a.id < b.id ? -1 : 0;
 }
 
 export class FeedDB {
@@ -479,9 +492,104 @@ export class FeedDB {
     return { inserted, updated };
   }
 
+  private executeFeedPage(opts: {
+    fromSql: string;
+    where: readonly string[];
+    params: ReadonlyArray<string | number>;
+    filterSource: boolean;
+    safeLimit: number;
+    mixedCursor: MixedCursor | null;
+    singleCursor: [number, string] | null;
+  }): FeedPage {
+    const { fromSql, where, params, filterSource, safeLimit, mixedCursor, singleCursor } = opts;
+    const countWhere = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
+
+    if (filterSource) {
+      const countRow = this.db
+        .query<{ c: number }, Array<string | number>>(`SELECT COUNT(*) AS c ${fromSql}${countWhere}`)
+        .get(...params);
+      const total = Number(countRow?.c ?? 0);
+
+      const pageWhere = [...where];
+      const pageParams = [...params];
+      if (singleCursor) {
+        pageWhere.push("(p.sort_key < ? OR (p.sort_key = ? AND p.id < ?))");
+        pageParams.push(singleCursor[0], singleCursor[0], singleCursor[1]);
+      }
+      const pageWhereSql = pageWhere.length > 0 ? ` WHERE ${pageWhere.join(" AND ")}` : "";
+      const rows = this.db
+        .query<PostRow, Array<string | number>>(
+          `SELECT p.* ${fromSql}${pageWhereSql} ORDER BY p.sort_key DESC, p.id DESC LIMIT ?`
+        )
+        .all(...pageParams, safeLimit + 1);
+
+      const hasMore = rows.length > safeLimit;
+      const items = rows.slice(0, safeLimit).map((r) => this.rowToPost(r));
+      const nextCursor = hasMore && items.length > 0 ? items[items.length - 1]!.cursor : null;
+      return { items, total, hasMore, nextCursor };
+    }
+
+    const sourceCounts = this.db
+      .query<{ source: SourceName; c: number }, Array<string | number>>(
+        `SELECT p.source, COUNT(*) AS c ${fromSql}${countWhere} GROUP BY p.source ORDER BY p.source`
+      )
+      .all(...params);
+    const total = sourceCounts.reduce((acc, r) => acc + Number(r.c), 0);
+    const sources = sourceCounts.map((r) => r.source);
+    if (sources.length === 0) {
+      return { items: [], total: 0, hasMore: false, nextCursor: null };
+    }
+
+    const buckets = new Map<SourceName, PostRow[]>();
+    for (const src of sources) {
+      const srcCursor = mixedCursor ? (mixedCursor.cursors[src] ?? null) : singleCursor;
+      const srcWhere = [...where, "p.source = ?"];
+      const srcParams: Array<string | number> = [...params, src];
+      if (srcCursor) {
+        srcWhere.push("(p.sort_key < ? OR (p.sort_key = ? AND p.id < ?))");
+        srcParams.push(srcCursor[0], srcCursor[0], srcCursor[1]);
+      }
+      const rows = this.db
+        .query<PostRow, Array<string | number>>(
+          `SELECT p.* ${fromSql} WHERE ${srcWhere.join(" AND ")} ORDER BY p.sort_key DESC, p.id DESC LIMIT ?`
+        )
+        .all(...srcParams, safeLimit + 1);
+      buckets.set(src, rows);
+    }
+
+    const merged = interleaveBounded(buckets, {
+      limit: safeLimit,
+      maxStreak: MAX_SOURCE_STREAK,
+      initialLastSource: mixedCursor?.lastSource ?? null,
+      initialStreak: mixedCursor?.streak ?? 0,
+      compare: comparePostRows,
+    });
+
+    const nextCursors: Record<SourceName, [number, string]> = { ...(mixedCursor?.cursors ?? {}) };
+    if (!mixedCursor && singleCursor) {
+      for (const src of sources) nextCursors[src] = singleCursor;
+    }
+    for (const [src, count] of merged.consumed) {
+      if (count <= 0) continue;
+      const lastRow = buckets.get(src)![count - 1]!;
+      nextCursors[src] = [Number(lastRow.sort_key), String(lastRow.id)];
+    }
+
+    const items = merged.items.map((r) => this.rowToPost(r));
+    const nextCursor =
+      merged.hasMore && items.length > 0
+        ? encodeMixedCursor({
+            cursors: nextCursors,
+            lastSource: merged.lastSource,
+            streak: merged.streak,
+          })
+        : null;
+    return { items, total, hasMore: merged.hasMore, nextCursor };
+  }
+
   /**
-   * One page of the timeline, newest first. `source` filters when it is anything
-   * other than "all" (the store only passes registered source names).
+   * One page of the timeline, newest first. When `source` is "all", sources
+   * are interleaved by recency with a streak cap so one source cannot dominate.
    */
   queryFeed(opts: FeedQuery): FeedPage {
     const safeLimit = Math.max(1, Math.min(100, opts.limit ?? 20));
@@ -490,25 +598,29 @@ export class FeedDB {
     const feed = opts.feed ?? "all";
     const seen = opts.seen ?? "all";
     const query = (opts.q ?? "").trim();
-    const cursor = decodeCursor(opts.before);
+    const mixedCursor = filterSource ? null : decodeMixedCursor(opts.before);
+    const singleCursor = mixedCursor ? null : decodeCursor(opts.before);
 
-    const where: string[] = [];
-    const params: Array<string | number> = [];
-    let joinFts = false;
+    const baseWhere: string[] = [];
+    const baseParams: Array<string | number> = [];
 
     if (filterSource) {
-      where.push("p.source = ?");
-      params.push(source);
+      baseWhere.push("p.source = ?");
+      baseParams.push(source);
     }
     if (feed === "for_you" || feed === "following") {
-      where.push("p.feed = ?");
-      params.push(feed);
+      baseWhere.push("p.feed = ?");
+      baseParams.push(feed);
     }
     if (seen === "unseen") {
-      where.push("p.seen_at IS NULL");
+      baseWhere.push("p.seen_at IS NULL");
     } else if (seen === "seen") {
-      where.push("p.seen_at IS NOT NULL");
+      baseWhere.push("p.seen_at IS NOT NULL");
     }
+
+    const where = [...baseWhere];
+    const params = [...baseParams];
+    let joinFts = false;
 
     if (query) {
       if (this.ftsEnabled) {
@@ -531,64 +643,34 @@ export class FeedDB {
     const fromSql = joinFts
       ? "FROM posts p JOIN posts_fts ON posts_fts.id = p.id"
       : "FROM posts p";
-    const countWhere = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
-
-    const pageWhere = [...where];
-    const pageParams = [...params];
-    if (cursor) {
-      pageWhere.push("(p.sort_key < ? OR (p.sort_key = ? AND p.id < ?))");
-      pageParams.push(cursor[0], cursor[0], cursor[1]);
-    }
-    const pageWhereSql = pageWhere.length > 0 ? ` WHERE ${pageWhere.join(" AND ")}` : "";
-
-    let total = 0;
-    let rows: PostRow[] = [];
 
     try {
-      const countRow = this.db.query<{ c: number }, Array<string | number>>(
-        `SELECT COUNT(*) AS c ${fromSql}${countWhere}`
-      ).get(...params);
-      total = Number(countRow?.c ?? 0);
-      rows = this.db.query<PostRow, Array<string | number>>(
-        `SELECT p.* ${fromSql}${pageWhereSql} ORDER BY p.sort_key DESC, p.id DESC LIMIT ?`
-      ).all(...pageParams, safeLimit + 1);
+      return this.executeFeedPage({
+        fromSql,
+        where,
+        params,
+        filterSource,
+        safeLimit,
+        mixedCursor,
+        singleCursor,
+      });
     } catch {
       const like = `%${query.toLowerCase()}%`;
-      const fbWhere: string[] = [];
-      const fbParams: Array<string | number> = [];
-      if (filterSource) {
-        fbWhere.push("source = ?");
-        fbParams.push(source);
-      }
-      if (feed === "for_you" || feed === "following") {
-        fbWhere.push("feed = ?");
-        fbParams.push(feed);
-      }
-      if (seen === "unseen") {
-        fbWhere.push("seen_at IS NULL");
-      } else if (seen === "seen") {
-        fbWhere.push("seen_at IS NOT NULL");
-      }
-      fbWhere.push("(lower(text) LIKE ? OR lower(author) LIKE ? OR lower(handle) LIKE ?)");
-      fbParams.push(like, like, like);
-      const countRow = this.db.query<{ c: number }, Array<string | number>>(
-        `SELECT COUNT(*) AS c FROM posts WHERE ${fbWhere.join(" AND ")}`
-      ).get(...fbParams);
-      total = Number(countRow?.c ?? 0);
-      const fbPageParams = [...fbParams];
-      if (cursor) {
-        fbWhere.push("(sort_key < ? OR (sort_key = ? AND id < ?))");
-        fbPageParams.push(cursor[0], cursor[0], cursor[1]);
-      }
-      rows = this.db.query<PostRow, Array<string | number>>(
-        `SELECT * FROM posts WHERE ${fbWhere.join(" AND ")} ORDER BY sort_key DESC, id DESC LIMIT ?`
-      ).all(...fbPageParams, safeLimit + 1);
+      const fbWhere = [
+        ...baseWhere,
+        "(lower(p.text) LIKE ? OR lower(p.author) LIKE ? OR lower(p.handle) LIKE ?)",
+      ];
+      const fbParams = [...baseParams, like, like, like];
+      return this.executeFeedPage({
+        fromSql: "FROM posts p",
+        where: fbWhere,
+        params: fbParams,
+        filterSource,
+        safeLimit,
+        mixedCursor,
+        singleCursor,
+      });
     }
-
-    const hasMore = rows.length > safeLimit;
-    const items = rows.slice(0, safeLimit).map((r) => this.rowToPost(r));
-    const nextCursor = hasMore && items.length > 0 ? items[items.length - 1]!.cursor : null;
-    return { items, total, hasMore, nextCursor };
   }
 
   close(): void {

@@ -20,8 +20,8 @@ export class WarmThreadsTab {
   }
 
   /** Reuses an open headless Threads home tab (closing duplicates) or opens one. */
-  private async ensureTabUnlocked(): Promise<string> {
-    if (this.tabId !== null) return this.tabId;
+  private async ensureTabUnlocked(): Promise<{ tabId: string; reused: boolean }> {
+    if (this.tabId !== null) return { tabId: this.tabId, reused: true };
     try {
       const tabs = await this.sq.tabs(TARGET);
       const thTabs = tabs.filter((t) => t.tabId !== undefined && isThreadsHomeUrl(String(t.url ?? "")));
@@ -35,7 +35,7 @@ export class WarmThreadsTab {
           }
         }
         this.tabId = keep;
-        return keep;
+        return { tabId: keep, reused: true };
       }
     } catch {
       // fall through to opening a new tab
@@ -45,23 +45,27 @@ export class WarmThreadsTab {
       throw new SqError("headless open for Threads returned no tabId");
     }
     this.tabId = String(opened.tabId);
-    return this.tabId;
+    return { tabId: this.tabId, reused: false };
   }
 
-  private async waitForPostsUnlocked(tabId: string, timeoutMs = 12_000): Promise<void> {
+  private async waitForPostsUnlocked(
+    tabId: string,
+    timeoutMs = 12_000,
+    waitReloadClear = false
+  ): Promise<void> {
     const deadline = Date.now() + timeoutMs;
+    const expr = waitReloadClear
+      ? '!window.__yafeedReloading && document.querySelectorAll(\'a[href*="/post/"]\').length > 0'
+      : 'document.querySelectorAll(\'a[href*="/post/"]\').length > 0';
     while (Date.now() < deadline) {
       try {
-        const count = await this.sq.evaluate(
-          tabId,
-          'document.querySelectorAll(\'a[href*="/post/"]\').length',
-          TARGET
-        );
-        if (typeof count === "number" && count > 0) return;
+        const ready = await this.sq.evaluate(tabId, expr, TARGET);
+        if (ready === true) return;
       } catch {
-        return;
+        // Navigation may briefly invalidate the execution context while reloading.
+        if (!waitReloadClear) return;
       }
-      await Bun.sleep(500);
+      await Bun.sleep(400);
     }
   }
 
@@ -98,18 +102,17 @@ export class WarmThreadsTab {
     const reloadPage = Boolean(opts?.reloadPage);
     return this.lock.runExclusive(async () => {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const reusedBefore = this.tabId !== null;
         try {
-          const tabId = await this.ensureTabUnlocked();
-          if (reloadPage && reusedBefore) {
-            await this.sq.evaluate(tabId, "location.reload(); true", TARGET);
-            await Bun.sleep(1200);
-            await this.waitForPostsUnlocked(tabId, 12_000);
-          } else if (!reusedBefore) {
+          const { tabId, reused } = await this.ensureTabUnlocked();
+          if (reloadPage && reused) {
+            await this.sq.evaluate(tabId, "window.__yafeedReloading = 1; location.reload(); true", TARGET);
+            await Bun.sleep(600);
+            await this.waitForPostsUnlocked(tabId, 12_000, true);
+          } else if (!reused) {
             await this.waitForPostsUnlocked(tabId, 10_000);
           }
           const out = await this.extractUnlocked(tabId);
-          out.reusedTab = reusedBefore;
+          out.reusedTab = reused;
           return out;
         } catch (err) {
           await this.closeUnlocked();
@@ -123,13 +126,12 @@ export class WarmThreadsTab {
   async scrollMore(): Promise<FetchResult> {
     return this.lock.runExclusive(async () => {
       try {
-        const reusedBefore = this.tabId !== null;
-        const tabId = await this.ensureTabUnlocked();
-        if (!reusedBefore) await this.waitForPostsUnlocked(tabId, 10_000);
+        const { tabId, reused } = await this.ensureTabUnlocked();
+        if (!reused) await this.waitForPostsUnlocked(tabId, 10_000);
         const beforeInfo = await this.sq.evaluate<Record<string, unknown>>(tabId, THREADS_SCROLL_JS, TARGET);
         await Bun.sleep(1800);
         const out = await this.extractUnlocked(tabId);
-        out.reusedTab = reusedBefore;
+        out.reusedTab = reused;
         out.scrollInfo = beforeInfo;
         return out;
       } catch (err) {
@@ -146,9 +148,8 @@ export class WarmThreadsTab {
     return this.lock.runExclusive(async () => {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const reusedBefore = this.tabId !== null;
-          const tabId = await this.ensureTabUnlocked();
-          if (!reusedBefore) await this.waitForPostsUnlocked(tabId, 10_000);
+          const { tabId, reused } = await this.ensureTabUnlocked();
+          if (!reused) await this.waitForPostsUnlocked(tabId, 10_000);
 
           const res = await this.sq.evaluate<{
             ok?: boolean;
