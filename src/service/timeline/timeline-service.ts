@@ -6,7 +6,7 @@
 // runs at a time, persists results, and broadcasts changes over SSE.
 
 import { FeedDB } from "../../db/db.ts";
-import { toStoredPost } from "../../db/post.ts";
+import { interleaveRoundRobin, toStoredPost } from "../../db/post.ts";
 import type {
   FeedQuery,
   FeedQueryResult,
@@ -51,6 +51,7 @@ export class TimelineStore {
 
   private readonly slots = new Map<SourceName, SourceSlot>();
   private readonly refreshingSources = new Set<SourceName>();
+  private readonly manualRefreshingSources = new Set<SourceName>();
   private lastRefreshError: string | null = null;
   private lastRefreshAdded = 0;
   private lastRefreshDurationMs: Record<SourceName, number> = {};
@@ -81,11 +82,12 @@ export class TimelineStore {
   // -------------------------------------------------------------------------
 
   status(): ServerStatus {
-    const refreshing = this.refreshingSources.size > 0;
+    const activeSources = new Set([...this.refreshingSources, ...this.manualRefreshingSources]);
+    const refreshing = activeSources.size > 0;
     return {
       lastFetchedAt: this.db.getLastFetchedAt(),
       refreshing,
-      refreshSource: refreshing ? [...this.refreshingSources].sort().join(",") : null,
+      refreshSource: refreshing ? [...activeSources].sort().join(",") : null,
       lastRefreshError: this.lastRefreshError,
       lastRefreshAdded: this.lastRefreshAdded,
       lastRefreshDurationMs: { ...this.lastRefreshDurationMs },
@@ -142,7 +144,8 @@ export class TimelineStore {
     name: SourceName,
     res: FetchResult,
     startedMs: number,
-    kind: "latest" | "older"
+    kind: "latest" | "older",
+    broadcastInserted = true
   ): { inserted: PostRecord[]; updated: PostRecord[] } {
     const fetchedAt = nowIso();
     const durMs = Math.round(performance.now() - startedMs);
@@ -181,7 +184,7 @@ export class TimelineStore {
       this.lastRefreshError = `${name}: ${res.error ?? "failed"}`;
     }
 
-    if (inserted.length > 0) {
+    if (broadcastInserted && inserted.length > 0) {
       this.broker.publish(kind === "latest" ? "new_posts" : "older_posts", {
         posts: inserted,
         source: kind === "latest" ? "prepend" : "older",
@@ -212,9 +215,10 @@ export class TimelineStore {
   }
 
   /**
-   * Refreshes one source or all of them. Sources that are already busy are
-   * skipped; `started` is false only if nothing could start.
-   * `reloadBySource` overrides `reload` per source.
+   * Refreshes one source or all of them.
+   * Background polls (`reload: false`) skip busy sources immediately; explicit
+   * reloads (`reload: true`) wait briefly for an in-flight poll to finish so a
+   * user refresh is not silently dropped.
    */
   async refresh(opts?: {
     source?: string;
@@ -222,20 +226,43 @@ export class TimelineStore {
     reload?: boolean;
     reloadBySource?: Record<SourceName, boolean>;
   }): Promise<{ started: boolean; status: ServerStatus }> {
-    const acquired: Array<{ name: SourceName; release: () => void }> = [];
+    const tasks: Array<{
+      name: SourceName;
+      reload: boolean;
+      release: (() => void) | null;
+    }> = [];
+
     for (const name of this.select(opts?.source)) {
+      const reload = opts?.reloadBySource?.[name] ?? Boolean(opts?.reload);
       const release = this.slots.get(name)!.lock.tryAcquire();
-      if (release) acquired.push({ name, release });
+      if (release) {
+        if (reload) this.manualRefreshingSources.add(name);
+        tasks.push({ name, reload, release });
+      } else if (reload && !this.manualRefreshingSources.has(name)) {
+        this.manualRefreshingSources.add(name);
+        tasks.push({ name, reload, release: null });
+      }
     }
-    if (acquired.length === 0) return { started: false, status: this.status() };
+    if (tasks.length === 0) return { started: false, status: this.status() };
+
+    if (tasks.some((t) => t.reload)) this.publishStatus();
 
     const run = async () => {
       const results = await Promise.allSettled(
-        acquired.map(async ({ name, release }) => {
+        tasks.map(async ({ name, reload, release }) => {
+          let held = release;
           try {
-            await this.refreshOne(name, opts?.reloadBySource?.[name] ?? Boolean(opts?.reload));
+            if (!held) {
+              held = await this.slots.get(name)!.lock.acquire(20_000);
+              if (!held) return;
+            }
+            await this.refreshOne(name, reload);
           } finally {
-            release();
+            held?.();
+            if (reload) {
+              this.manualRefreshingSources.delete(name);
+              this.publishStatus();
+            }
           }
         })
       );
@@ -253,7 +280,11 @@ export class TimelineStore {
   // Scroll for older posts
   // -------------------------------------------------------------------------
 
-  private async scrollOne(name: SourceName, feed: string): Promise<ScrollMoreResult> {
+  private async scrollOne(
+    name: SourceName,
+    feed: string,
+    broadcastInserted = true
+  ): Promise<ScrollMoreResult> {
     const fail = (error: string): ScrollMoreResult => ({
       ok: false,
       source: name,
@@ -280,7 +311,7 @@ export class TimelineStore {
         } catch (err) {
           res = { ok: false, error: errorMessage(err) };
         }
-        const { inserted } = this.commit(name, res, started, "older");
+        const { inserted } = this.commit(name, res, started, "older", broadcastInserted);
         return {
           ok: Boolean(res.ok),
           source: name,
@@ -300,11 +331,14 @@ export class TimelineStore {
   async scrollMore(opts?: { source?: string; feed?: string }): Promise<ScrollMoreResult> {
     const feed = opts?.feed ?? "all";
     const names = this.select(opts?.source);
-    if (names.length === 1) return this.scrollOne(names[0]!, feed);
+    if (names.length === 1) return this.scrollOne(names[0]!, feed, true);
 
     const started = performance.now();
-    const all = await Promise.all(names.map((n) => this.scrollOne(n, feed)));
-    const posts = all.flatMap((r) => (r.ok ? r.posts : []));
+    const all = await Promise.all(names.map((n) => this.scrollOne(n, feed, false)));
+    const posts = interleaveRoundRobin(all.map((r) => (r.ok ? r.posts : [])));
+    if (posts.length > 0) {
+      this.broker.publish("older_posts", { posts, source: "older" });
+    }
     const errors = all.filter((r) => !r.ok && r.error).map((r) => `${r.source}: ${r.error}`);
     return {
       ok: all.some((r) => r.ok),
