@@ -62,6 +62,7 @@
     autoOlderToggle: document.getElementById("auto-older-toggle"),
     showSeenToggle: document.getElementById("show-seen-toggle"),
     markAllSeenBtn: document.getElementById("mark-all-seen-btn"),
+    scrollTopBtn: document.getElementById("scroll-top-btn"),
   };
 
   const pendingLikes = new Set();
@@ -1598,6 +1599,20 @@
     els.markAllSeenBtn.addEventListener("click", () => void markAllSeen());
   }
 
+  const SCROLL_TOP_SHOW_Y = 320;
+  function updateScrollTopBtn() {
+    if (!els.scrollTopBtn) return;
+    const visible = window.scrollY > SCROLL_TOP_SHOW_Y;
+    els.scrollTopBtn.classList.toggle("visible", visible);
+    els.scrollTopBtn.setAttribute("aria-hidden", visible ? "false" : "true");
+    els.scrollTopBtn.tabIndex = visible ? 0 : -1;
+  }
+  if (els.scrollTopBtn) {
+    els.scrollTopBtn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void flushSeenNow({ beacon: true });
   });
@@ -1681,6 +1696,7 @@
   window.addEventListener(
     "scroll",
     () => {
+      updateScrollTopBtn();
       if (window.scrollY > 0) {
         pull.atTopSince = 0;
         if (!pull.activeRefresh && (pull.dist > 0 || pull.wheelAcc > 0)) {
@@ -1847,6 +1863,7 @@
   observer.observe(els.sentinel);
 
   // Boot
+  updateScrollTopBtn();
   loadPage({ reset: true });
   connectSSE();
 })();
